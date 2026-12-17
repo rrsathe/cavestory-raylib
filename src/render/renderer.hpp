@@ -10,6 +10,8 @@ class GameStateMachine;
 
 namespace cs::render {
 
+class StageScene;
+
 // Verified internal resolution from DirectDraw setup (0x40B450: 0x140 x 0xF0).
 inline constexpr int kInternalWidth = 320;
 inline constexpr int kInternalHeight = 240;
@@ -35,10 +37,11 @@ public:
 
     void begin_frame();
     void end_frame();
-    void render_phase1_frame(const core::GameStateMachine& gsm,
-                             int fps,
-                             std::uint32_t held_keys,
-                             const std::string& config_summary);
+    void render_frame(const core::GameStateMachine& gsm,
+                      const StageScene* scene,
+                      int fps,
+                      std::uint32_t held_keys,
+                      const std::string& config_summary);
 
     bool should_close() const;
 

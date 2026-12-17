@@ -6,22 +6,28 @@
 #include "core/input.hpp"
 #include "core/timing.hpp"
 #include "formats/assets.hpp"
+#include "formats/pbm.hpp"
+#include "formats/pe_resources.hpp"
+#include "formats/stage_data.hpp"
+#include "formats/tsc.hpp"
 #include "render/renderer.hpp"
+#include "render/stage_scene.hpp"
 #include "sim/world.hpp"
 
 #include <raylib.h>
 
 #include <iostream>
 #include <string>
+#include <vector>
 
 namespace cs::core {
 namespace {
 
-bool run_headless_smoke(const formats::DataRootReport& report,
-                        const std::filesystem::path& config_path,
-                        const ConfigData& cfg,
-                        bool loaded_cfg,
-                        const ActionBindings& bindings) {
+bool run_phase1_smoke(const formats::DataRootReport& report,
+                      const std::filesystem::path& config_path,
+                      const ConfigData& cfg,
+                      bool loaded_cfg,
+                      const ActionBindings& bindings) {
     if (!report.valid) {
         std::cerr << "[FAIL] Invalid data_dir: " << report.data_dir << '\n';
         return false;
@@ -37,7 +43,6 @@ bool run_headless_smoke(const formats::DataRootReport& report,
         return false;
     }
 
-    // Verify InputState rising-edge triggers (GetTrg 0x4122E0) and default bindings.
     if (bindings.jump != KeyMask::kZ || bindings.shot != KeyMask::kX || bindings.ok != KeyMask::kZ) {
         std::cerr << "[FAIL] ActionBindings mismatch\n";
         return false;
@@ -55,7 +60,6 @@ bool run_headless_smoke(const formats::DataRootReport& report,
         return false;
     }
 
-    // Verify FixedStepClock 20 ms cadence and 100 ms resync clamp (Flip_SystemTask 0x40B340).
     FixedStepClock clock;
     clock.reset(1000);
     if (clock.advance_step(1010) != 10 || clock.advance_step(1020) != 0 || clock.advance_step(1035) != 5) {
@@ -67,12 +71,11 @@ bool run_headless_smoke(const formats::DataRootReport& report,
         return false;
     }
 
-    // Verify GameStateMachine: Opening -> Title -> Action -> Escape(F2) -> Opening -> Escape(ESC) -> Quit.
     GameStateMachine gsm;
     InputState sim_in;
     sim_in.held = bindings.ok;
     sim_in.update_triggers();
-    gsm.step(sim_in, bindings); // triggers opening_finishing_
+    gsm.step(sim_in, bindings);
     sim_in.held = 0;
     sim_in.update_triggers();
     for (std::uint32_t i = 0; i < GameStateMachine::kOpeningBlackTicks; ++i) {
@@ -108,21 +111,128 @@ bool run_headless_smoke(const formats::DataRootReport& report,
     }
     sim_in.held = KeyMask::kEscape;
     sim_in.update_triggers();
-    gsm.step(sim_in, bindings); // opens escape
+    gsm.step(sim_in, bindings);
     sim_in.held = 0;
     sim_in.update_triggers();
     sim_in.held = KeyMask::kEscape;
     sim_in.update_triggers();
-    gsm.step(sim_in, bindings); // ESC again quits
+    gsm.step(sim_in, bindings);
     if (gsm.mode() != GameMode::Quit) {
         std::cerr << "[FAIL] Expected Quit after Escape ESC\n";
         return false;
     }
 
-    sim::World world;
-    world.step_placeholder();
-    TraceLog(LOG_INFO, "cavestory-raylib Phase 1 headless smoke passed (tick=%llu)",
-             static_cast<unsigned long long>(world.tick_count));
+    return true;
+}
+
+bool run_phase2_smoke(const std::filesystem::path& data_dir,
+                      const formats::PeResourceArchive& pe,
+                      const std::vector<formats::StageTableEntry>& stage_table,
+                      const formats::NpcTable& npc_table,
+                      int stage_id) {
+    // 1. PE resources: 42 ORG + 1 WAVE100
+    const auto orgs = pe.list_by_type("ORG");
+    const auto waves = pe.list_by_type("WAVE");
+    const auto access_org = pe.find("ORG", "ACCESS");
+    const auto wave100 = pe.find("WAVE", "WAVE100");
+    if (orgs.size() != 42 || waves.size() != 1 || !access_org || !wave100 || wave100->size != 25600) {
+        std::cerr << "[FAIL] PE ORG/WAVE resource inventory mismatch\n";
+        return false;
+    }
+    const auto access_bytes = pe.read_payload(*access_org);
+    if (access_bytes.size() != 1138 ||
+        std::string_view(reinterpret_cast<const char*>(access_bytes.data()), 6) != "Org-02") {
+        std::cerr << "[FAIL] ORG[ACCESS] magic/size mismatch\n";
+        return false;
+    }
+
+    // 2. Stage table (95 entries, Stage 13 = Start Point)
+    if (stage_table.size() != formats::kStageTableCount ||
+        stage_id < 0 || static_cast<std::size_t>(stage_id) >= stage_table.size()) {
+        std::cerr << "[FAIL] Stage table size or stage_id out of range\n";
+        return false;
+    }
+    const auto& st13 = stage_table[13];
+    if (st13.name != "Start Point" || st13.parts != "Cave" || st13.map != "Start" ||
+        st13.back != "bk0" || st13.npc != "Cemet" || st13.bk_type != 4) {
+        std::cerr << "[FAIL] Stage 13 gTMT fields mismatch\n";
+        return false;
+    }
+
+    // 3. PBM loader (1-bit, 4-bit, color-key, "(C)Pixel" footer)
+    formats::PbmImage prt_cave, mychar, bk0, npc_sym;
+    if (!formats::load_pbm(data_dir / "Stage" / "PrtCave.pbm", prt_cave) ||
+        prt_cave.width != 256 || prt_cave.height != 80 || prt_cave.bits_per_pixel != 4 ||
+        !prt_cave.has_pixel_footer) {
+        std::cerr << "[FAIL] PrtCave.pbm parse failed\n";
+        return false;
+    }
+    bool saw_trans = false, saw_opaque = false;
+    for (std::size_t i = 3; i < prt_cave.rgba.size(); i += 4) {
+        if (prt_cave.rgba[i] == 0) saw_trans = true;
+        if (prt_cave.rgba[i] == 255) saw_opaque = true;
+    }
+    if (!saw_trans || !saw_opaque) {
+        std::cerr << "[FAIL] PrtCave.pbm color-key transparency check failed\n";
+        return false;
+    }
+    if (!formats::load_pbm(data_dir / "MyChar.pbm", mychar) || mychar.width != 200 || mychar.height != 64 ||
+        !formats::load_pbm(data_dir / "bk0.pbm", bk0) || bk0.width != 64 || bk0.height != 64 || bk0.bits_per_pixel != 1 ||
+        !formats::load_pbm(data_dir / "Npc" / "NpcSym.pbm", npc_sym) || npc_sym.width != 320 || npc_sym.height != 240) {
+        std::cerr << "[FAIL] MyChar/bk0/NpcSym PBM parse failed\n";
+        return false;
+    }
+
+    // 4. PXM, PXA, PXE, npc.tbl, TSC via StageScene::load (CPU-side only)
+    render::StageScene scene;
+    if (!scene.load(data_dir, stage_table[static_cast<std::size_t>(stage_id)], stage_id, npc_table)) {
+        std::cerr << "[FAIL] StageScene::load failed\n";
+        return false;
+    }
+    if (scene.map().width != 21 || scene.map().height != 16 || scene.map().version != 16) {
+        std::cerr << "[FAIL] Start.pxm dimensions mismatch\n";
+        return false;
+    }
+    if (scene.entities().entities.size() != 7 ||
+        scene.entities().entities[0].x != 10 || scene.entities().entities[0].y != 3 ||
+        scene.entities().entities[0].event_num != 100 || scene.entities().entities[0].code_char != 18 ||
+        scene.entities().entities[0].bits != 0x2000) {
+        std::cerr << "[FAIL] Start.pxe entities mismatch\n";
+        return false;
+    }
+    if (npc_table.entries.size() != 361 ||
+        npc_table.entries[16].surf != 20 || npc_table.entries[16].view.front != 8 ||
+        npc_table.entries[18].view.top != 16) {
+        std::cerr << "[FAIL] npc.tbl parse mismatch\n";
+        return false;
+    }
+
+    const auto* ev200 = scene.script().find_event(200);
+    const auto* ev90 = scene.script().find_event(90);
+    if (!ev200 || !ev90 ||
+        ev200->body.find("From somewhere, a transmission...") == std::string::npos) {
+        std::cerr << "[FAIL] Start.tsc decrypted event check failed\n";
+        return false;
+    }
+    bool found_tra = false;
+    for (const auto& cmd : ev200->commands) {
+        if (cmd.code == "TRA" && cmd.arg_count == 4 &&
+            cmd.args[0] == 18 && cmd.args[1] == 500 && cmd.args[2] == 2 && cmd.args[3] == 0) {
+            found_tra = true;
+        }
+    }
+    if (!found_tra) {
+        std::cerr << "[FAIL] Start.tsc #0200 <TRA command check failed\n";
+        return false;
+    }
+
+    std::cout << "phase2_smoke: ORG=" << orgs.size()
+              << " WAVE=" << waves.size()
+              << " stages=" << stage_table.size()
+              << " npc_types=" << npc_table.entries.size()
+              << " stage13='" << st13.name << "' (" << scene.map().width << "x" << scene.map().height
+              << ", pxe=" << scene.entities().entities.size()
+              << ", tsc_events=" << scene.script().events.size() << ")\n";
     return true;
 }
 
@@ -133,6 +243,8 @@ int run(const EngineOptions& options) {
     const std::filesystem::path game_root = options.data_dir.parent_path();
     const std::filesystem::path config_path =
         options.config_path.empty() ? (game_root / "Config.dat") : options.config_path;
+    const std::filesystem::path exe_path =
+        options.exe_path.empty() ? (game_root / "Doukutsu.exe") : options.exe_path;
 
     ConfigData cfg;
     const bool loaded_cfg = load_config_data(config_path, cfg);
@@ -143,6 +255,12 @@ int run(const EngineOptions& options) {
     std::error_code ec;
     const bool weapon_swap_reverse = std::filesystem::is_regular_file(game_root / "s_reverse", ec);
     const ActionBindings bindings = build_action_bindings(cfg, weapon_swap_reverse);
+
+    formats::PeResourceArchive pe;
+    std::vector<formats::StageTableEntry> stage_table;
+    formats::NpcTable npc_table;
+    const bool loaded_pe = pe.load(exe_path) && formats::load_stage_table_from_exe(pe, stage_table);
+    const bool loaded_npc = formats::load_npc_table(options.data_dir / "npc.tbl", npc_table);
 
     std::cout << "raylib version: " << RAYLIB_VERSION << '\n';
     std::cout << "data_dir: " << report.data_dir.string()
@@ -156,11 +274,30 @@ int run(const EngineOptions& options) {
               << ", joystick=" << (cfg.use_joystick ? "on" : "off") << ")\n";
 
     if (options.headless_smoke) {
-        return run_headless_smoke(report, config_path, cfg, loaded_cfg, bindings) ? 0 : 1;
+        if (!run_phase1_smoke(report, config_path, cfg, loaded_cfg, bindings)) {
+            return 1;
+        }
+        if (!loaded_pe || !loaded_npc ||
+            !run_phase2_smoke(options.data_dir, pe, stage_table, npc_table, options.stage_id)) {
+            return 1;
+        }
+        sim::World world;
+        world.step_placeholder();
+        TraceLog(LOG_INFO, "cavestory-raylib Phase 2 / Milestone 1 headless smoke passed (tick=%llu)",
+                 static_cast<unsigned long long>(world.tick_count));
+        return 0;
     }
 
-    if (!report.valid) {
-        std::cerr << "Error: invalid Cave Story data directory: " << report.data_dir << '\n';
+    if (!report.valid || !loaded_pe || !loaded_npc ||
+        options.stage_id < 0 || static_cast<std::size_t>(options.stage_id) >= stage_table.size()) {
+        std::cerr << "Error: failed to load Cave Story assets from " << options.data_dir << '\n';
+        return 1;
+    }
+
+    render::StageScene scene;
+    if (!scene.load(options.data_dir, stage_table[static_cast<std::size_t>(options.stage_id)],
+                    options.stage_id, npc_table)) {
+        std::cerr << "Error: failed to load stage " << options.stage_id << '\n';
         return 1;
     }
 
@@ -174,6 +311,12 @@ int run(const EngineOptions& options) {
         return 1;
     }
 
+    if (!scene.upload_textures()) {
+        std::cerr << "Error: failed to upload stage textures\n";
+        renderer.shutdown();
+        return 1;
+    }
+
     audio::AudioEngine audio;
     audio.init();
 
@@ -181,8 +324,23 @@ int run(const EngineOptions& options) {
     clock.reset(clock.elapsed_ms());
     InputState input;
     GameStateMachine gsm;
-    sim::World world;
+    if (options.start_in_action) {
+        // Fast-forward FSM to Action mode for Milestone 1 visual inspection.
+        InputState tmp;
+        tmp.held = bindings.ok;
+        tmp.update_triggers();
+        gsm.step(tmp, bindings);
+        tmp.held = 0;
+        tmp.update_triggers();
+        for (std::uint32_t i = 0; i < GameStateMachine::kOpeningBlackTicks + GameStateMachine::kTitleInputDelayTicks; ++i) {
+            gsm.step(tmp, bindings);
+        }
+        tmp.held = bindings.ok;
+        tmp.update_triggers();
+        gsm.step(tmp, bindings);
+    }
 
+    sim::World world;
     const std::string cfg_summary =
         "Font: " + (cfg.font_name.empty() ? std::string("<default>") : cfg.font_name) +
         " | 320x240 @ 50Hz";
@@ -193,12 +351,14 @@ int run(const EngineOptions& options) {
         input.update_triggers();
         gsm.step(input, bindings);
         if (gsm.mode() == GameMode::Action && !gsm.is_escape_open()) {
+            scene.update_preview(input.held, bindings);
             world.step_placeholder();
         }
         const int fps = clock.record_frame_and_get_fps(clock.elapsed_ms());
-        renderer.render_phase1_frame(gsm, fps, input.held, cfg_summary);
+        renderer.render_frame(gsm, &scene, fps, input.held, cfg_summary);
     }
 
+    scene.unload_textures();
     audio.shutdown();
     renderer.shutdown();
     return 0;

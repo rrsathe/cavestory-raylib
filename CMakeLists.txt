@@ -26,8 +26,13 @@ add_executable(cavestory-raylib
     src/core/input.cpp
     src/core/timing.cpp
     src/formats/assets.cpp
+    src/formats/pbm.cpp
+    src/formats/pe_resources.cpp
+    src/formats/stage_data.cpp
+    src/formats/tsc.cpp
     src/sim/world.cpp
     src/render/renderer.cpp
+    src/render/stage_scene.cpp
     src/audio/audio.cpp
 )
 

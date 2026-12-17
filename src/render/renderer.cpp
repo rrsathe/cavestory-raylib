@@ -1,6 +1,7 @@
 #include "render/renderer.hpp"
 
 #include "core/game_mode.hpp"
+#include "render/stage_scene.hpp"
 
 #include <raylib.h>
 
@@ -83,29 +84,35 @@ void Renderer::end_frame() {
     EndDrawing();
 }
 
-void Renderer::render_phase1_frame(const core::GameStateMachine& gsm,
-                                    int fps,
-                                    std::uint32_t held_keys,
-                                    const std::string& config_summary) {
+void Renderer::render_frame(const core::GameStateMachine& gsm,
+                            const StageScene* scene,
+                            int fps,
+                            std::uint32_t held_keys,
+                            const std::string& config_summary) {
     begin_frame();
 
-    const std::string mode_str(gsm.mode_name());
-    DrawText("cavestory-raylib  [Phase 1]", 10, 10, 10, RAYWHITE);
-    DrawText(config_summary.c_str(), 10, 26, 10, LIGHTGRAY);
+    if (gsm.mode() == core::GameMode::Action && scene != nullptr) {
+        scene->draw(impl_->config.internal_width, impl_->config.internal_height, fps);
+    } else {
+        const std::string mode_str(gsm.mode_name());
+        DrawText("cavestory-raylib  [Milestone 1]", 10, 10, 10, RAYWHITE);
+        DrawText(config_summary.c_str(), 10, 26, 10, LIGHTGRAY);
 
-    char line[128];
-    std::snprintf(line, sizeof(line), "Mode: %s  Tick: %u  FPS: %d",
-                  mode_str.c_str(),
-                  static_cast<unsigned>(gsm.mode_ticks()),
-                  fps);
-    DrawText(line, 10, 44, 10, GREEN);
+        char line[128];
+        std::snprintf(line, sizeof(line), "Mode: %s  Tick: %u  FPS: %d",
+                      mode_str.c_str(),
+                      static_cast<unsigned>(gsm.mode_ticks()),
+                      fps);
+        DrawText(line, 10, 44, 10, GREEN);
 
-    std::snprintf(line, sizeof(line), "gKey: 0x%08X", static_cast<unsigned>(held_keys));
-    DrawText(line, 10, 60, 10, SKYBLUE);
+        std::snprintf(line, sizeof(line), "gKey: 0x%08X", static_cast<unsigned>(held_keys));
+        DrawText(line, 10, 60, 10, SKYBLUE);
 
-    if (gsm.mode() == core::GameMode::Title) {
-        DrawText(gsm.title_cursor() == 0 ? "> New Game" : "  New Game", 110, 120, 10, YELLOW);
-        DrawText(gsm.title_cursor() == 1 ? "> Load Game" : "  Load Game", 110, 136, 10, YELLOW);
+        if (gsm.mode() == core::GameMode::Title) {
+            DrawText(gsm.title_cursor() == 0 ? "> New Game" : "  New Game", 110, 120, 10, YELLOW);
+            DrawText(gsm.title_cursor() == 1 ? "> Load Game" : "  Load Game", 110, 136, 10, YELLOW);
+            DrawText("Press Z to enter Stage", 84, 170, 10, LIGHTGRAY);
+        }
     }
 
     if (gsm.is_escape_open()) {
