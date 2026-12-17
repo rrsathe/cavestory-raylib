@@ -119,6 +119,24 @@ void WeaponSystem::rotate_prev() {
     }
 }
 
+void WeaponSystem::select_slot(std::size_t slot) noexcept {
+    if (slot < kMaxWeapons && slots_[slot].code != 0) {
+        selected_ = slot;
+    }
+}
+
+void WeaponSystem::set_slots_and_selected(const std::array<WeaponSlot, kMaxWeapons>& slots,
+                                          std::size_t selected) noexcept {
+    slots_ = slots;
+    bullets_.fill(Bullet{});
+    empty_cooldown_ = 0;
+    if (selected < kMaxWeapons && slots_[selected].code != 0) {
+        selected_ = selected;
+    } else {
+        selected_ = 0;
+    }
+}
+
 int WeaponSystem::exp_for_next_level(std::int32_t code, std::int32_t level) const noexcept {
     if (code < 0 || code >= 14 || level < 1 || level > 3) {
         return 100;

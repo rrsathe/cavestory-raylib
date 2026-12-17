@@ -14,11 +14,18 @@ void GameStateMachine::enter_mode(GameMode next) noexcept {
     opening_fade_ticks_ = 0;
     opening_finishing_ = false;
     if (next == GameMode::Title) {
-        title_cursor_ = 0;
+        title_cursor_ = title_default_cursor_;
+        entered_title_this_tick_ = true;
+    } else if (next == GameMode::Action) {
+        entered_action_this_tick_ = true;
     }
 }
 
 void GameStateMachine::step(InputState& input, const ActionBindings& bindings) noexcept {
+    entered_title_this_tick_ = false;
+    entered_action_this_tick_ = false;
+    title_cursor_moved_this_tick_ = false;
+
     if (mode_ == GameMode::Quit) {
         return;
     }
@@ -74,6 +81,7 @@ void GameStateMachine::step(InputState& input, const ActionBindings& bindings) n
         }
         if ((input.triggered & (bindings.up | bindings.down)) != 0) {
             title_cursor_ = (title_cursor_ == 0) ? 1 : 0;
+            title_cursor_moved_this_tick_ = true;
         }
         if (mode_ticks_ >= kTitleInputDelayTicks && (input.triggered & bindings.ok) != 0) {
             enter_mode(GameMode::Action);

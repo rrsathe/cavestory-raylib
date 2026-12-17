@@ -1,6 +1,8 @@
 #include "core/engine.hpp"
 
 #include "audio/audio.hpp"
+#include "audio/organya.hpp"
+#include "audio/pixtone.hpp"
 #include "core/config.hpp"
 #include "core/game_mode.hpp"
 #include "core/input.hpp"
@@ -8,6 +10,7 @@
 #include "formats/assets.hpp"
 #include "formats/pbm.hpp"
 #include "formats/pe_resources.hpp"
+#include "formats/profile.hpp"
 #include "formats/stage_data.hpp"
 #include "formats/tsc.hpp"
 #include "render/renderer.hpp"
@@ -17,6 +20,10 @@
 
 #include <raylib.h>
 
+#include <algorithm>
+#include <cmath>
+#include <cstring>
+#include <fstream>
 #include <iostream>
 #include <string>
 #include <vector>
@@ -322,6 +329,184 @@ bool run_phase3_smoke(const std::filesystem::path& data_dir,
     return true;
 }
 
+bool run_phase4_smoke(const std::filesystem::path& data_dir,
+                      const formats::PeResourceArchive& pe,
+                      const std::vector<formats::StageTableEntry>& stage_table,
+                      const formats::NpcTable& npc_table,
+                      const ActionBindings& bindings) {
+    // 1. Profile.dat round-trip (exact 0x604 = 1540 bytes, "Do041220" + "FLAG")
+    sim::World w_save;
+    if (!w_save.init(data_dir, stage_table, npc_table) ||
+        !w_save.transfer_stage(12, 0, 15, 9)) {
+        std::cerr << "[FAIL] Phase 4 World init failed\n";
+        return false;
+    }
+    w_save.set_bgm(21);
+    w_save.player().direct = 0;
+    w_save.player().max_life = 15;
+    w_save.player().life = 12;
+    w_save.player().star = 2;
+    w_save.player().equip = 0x10;
+    w_save.weapons().add_weapon(2, 0);
+    w_save.weapons().add_exp(10); // Polar Star Lv2
+    w_save.add_item(2);           // Map System
+    w_save.add_item(1);           // Arthur's Key
+    w_save.add_permit_stage(1, 6001);
+    w_save.set_flag(430, true);
+    w_save.set_flag(1000, true);
+    w_save.set_flag(7999, true);
+
+    const std::filesystem::path tmp_profile =
+        std::filesystem::temp_directory_path() / "cavestory_raylib_smoke_profile.dat";
+    std::error_code ec;
+    std::filesystem::remove(tmp_profile, ec);
+
+    if (!w_save.save_profile_to(tmp_profile)) {
+        std::cerr << "[FAIL] save_profile_to failed\n";
+        return false;
+    }
+
+    std::vector<std::uint8_t> raw_profile;
+    {
+        std::ifstream in(tmp_profile, std::ios::binary | std::ios::ate);
+        if (!in) {
+            std::cerr << "[FAIL] Failed to reopen temp Profile.dat\n";
+            return false;
+        }
+        const auto sz = static_cast<std::size_t>(in.tellg());
+        raw_profile.resize(sz);
+        in.seekg(0);
+        in.read(reinterpret_cast<char*>(raw_profile.data()), static_cast<std::streamsize>(sz));
+    }
+    if (raw_profile.size() != formats::kProfileSize ||
+        std::memcmp(raw_profile.data(), "Do041220", 8) != 0 ||
+        std::memcmp(raw_profile.data() + 0x218, "FLAG", 4) != 0) {
+        std::cerr << "[FAIL] Profile.dat size/magic mismatch (" << raw_profile.size() << " bytes)\n";
+        std::filesystem::remove(tmp_profile, ec);
+        return false;
+    }
+
+    sim::World w_load;
+    if (!w_load.init(data_dir, stage_table, npc_table) ||
+        !w_load.load_profile_from(tmp_profile)) {
+        std::cerr << "[FAIL] load_profile_from failed\n";
+        std::filesystem::remove(tmp_profile, ec);
+        return false;
+    }
+    std::filesystem::remove(tmp_profile, ec);
+
+    const auto* loaded_wpn = w_load.weapons().current_weapon();
+    if (w_load.stage_id() != 12 ||
+        w_load.last_bgm() != 21 ||
+        w_load.player().x != 15 * sim::kTileSubpixel ||
+        w_load.player().y != 9 * sim::kTileSubpixel ||
+        w_load.player().max_life != 15 ||
+        w_load.player().life != 12 ||
+        w_load.player().equip != 0x10u ||
+        !loaded_wpn || loaded_wpn->code != 2 || loaded_wpn->level != 2 ||
+        !w_load.has_item(2) || !w_load.has_item(1) ||
+        w_load.permit_stages()[0].index != 1 || w_load.permit_stages()[0].event != 6001 ||
+        !w_load.get_flag(430) || !w_load.get_flag(1000) || !w_load.get_flag(7999) ||
+        w_load.get_flag(431)) {
+        std::cerr << "[FAIL] Profile.dat round-trip field mismatch\n";
+        return false;
+    }
+
+    // 2. PixTone + Organya headless PCM synthesis check
+    audio::AudioEngine audio_cpu;
+    if (!audio_cpu.load_assets(pe)) {
+        std::cerr << "[FAIL] AudioEngine::load_assets failed\n";
+        return false;
+    }
+    const auto& sfx_map = audio_cpu.pixtone_pcm();
+    for (int id : {1, 15, 32, 150}) {
+        const auto it = sfx_map.find(id);
+        if (it == sfx_map.end() || it->second.empty()) {
+            std::cerr << "[FAIL] Missing PixTone SFX " << id << '\n';
+            return false;
+        }
+        const auto [mn, mx] = std::minmax_element(it->second.begin(), it->second.end());
+        if (*mn == *mx) {
+            std::cerr << "[FAIL] PixTone SFX " << id << " is flat/silent\n";
+            return false;
+        }
+    }
+
+    audio_cpu.change_music(21); // ACCESS
+    std::vector<std::int16_t> pcm(audio::kOrganyaSampleRate * 2, 0);
+    audio_cpu.organya().render_pcm(pcm.data(), audio::kOrganyaSampleRate, audio::kOrganyaSampleRate);
+    int peak = 0;
+    for (std::int16_t s : pcm) {
+        peak = std::max(peak, std::abs(static_cast<int>(s)));
+    }
+    if (peak < 100) {
+        std::cerr << "[FAIL] Organya BGM 21 rendered silent PCM (peak=" << peak << ")\n";
+        return false;
+    }
+
+    audio_cpu.fade_music();
+    for (int sec = 0; sec < 10; ++sec) {
+        audio_cpu.organya().render_pcm(pcm.data(), audio::kOrganyaSampleRate, audio::kOrganyaSampleRate);
+    }
+    if (audio_cpu.organya().master_volume() != 0) {
+        std::cerr << "[FAIL] Organya fadeout did not reach 0 volume\n";
+        return false;
+    }
+
+    // 3. UI Mode parity: Camp (Q), MiniMap (W), StageSelect (<SLP), Water Air
+    w_load.player().equip = 0; // clear Air Tank so water decrements air
+    w_load.step(bindings.item, bindings.item, bindings);
+    if (w_load.overlay().mode != sim::OverlayMode::Camp) {
+        std::cerr << "[FAIL] Camp (Q) did not open\n";
+        return false;
+    }
+    w_load.step(0, 0, bindings);
+    w_load.step(bindings.cancel, bindings.cancel, bindings);
+    if (w_load.overlay().mode != sim::OverlayMode::None) {
+        std::cerr << "[FAIL] Camp did not close on cancel\n";
+        return false;
+    }
+
+    w_load.step(bindings.map, bindings.map, bindings);
+    if (w_load.overlay().mode != sim::OverlayMode::MiniMap) {
+        std::cerr << "[FAIL] MiniMap (W) did not open with Map System\n";
+        return false;
+    }
+    for (int t = 0; t < 15; ++t) {
+        w_load.step(0, 0, bindings);
+    }
+    w_load.step(bindings.cancel, bindings.cancel, bindings);
+    for (int t = 0; t < 12; ++t) {
+        w_load.step(0, 0, bindings);
+    }
+    if (w_load.overlay().mode != sim::OverlayMode::None) {
+        std::cerr << "[FAIL] MiniMap did not close cleanly\n";
+        return false;
+    }
+
+    if (!w_load.open_stage_select() || w_load.overlay().mode != sim::OverlayMode::StageSelect) {
+        std::cerr << "[FAIL] StageSelect (<SLP) failed to open\n";
+        return false;
+    }
+    w_load.step(bindings.cancel, bindings.cancel, bindings);
+    if (w_load.overlay().mode != sim::OverlayMode::None) {
+        std::cerr << "[FAIL] StageSelect did not close on cancel\n";
+        return false;
+    }
+
+    w_load.player().flag |= sim::TileFlag::kWater;
+    const int air_before = w_load.player().air;
+    w_load.player().act(false, 0, 0, bindings, 3);
+    if (w_load.player().air != air_before - 1) {
+        std::cerr << "[FAIL] Underwater air counter did not decrement\n";
+        return false;
+    }
+
+    std::cout << "phase4_smoke: profile=1540B_OK pixtone_sfx=" << sfx_map.size()
+              << " organya_peak=" << peak << " overlays=Camp/MiniMap/StageSelect_OK\n";
+    return true;
+}
+
 } // namespace
 
 int run(const EngineOptions& options) {
@@ -370,7 +555,10 @@ int run(const EngineOptions& options) {
         if (!run_phase3_smoke(options.data_dir, stage_table, npc_table, bindings)) {
             return 1;
         }
-        TraceLog(LOG_INFO, "cavestory-raylib Phase 3 / Milestone 2 headless smoke passed");
+        if (!run_phase4_smoke(options.data_dir, pe, stage_table, npc_table, bindings)) {
+            return 1;
+        }
+        TraceLog(LOG_INFO, "cavestory-raylib Phase 4 headless smoke passed");
         return 0;
     }
 
@@ -380,7 +568,12 @@ int run(const EngineOptions& options) {
         return 1;
     }
 
+    const std::filesystem::path save_dir =
+        options.save_dir.empty() ? (std::filesystem::current_path() / "saves") : options.save_dir;
+    const std::filesystem::path save_profile_path = save_dir / "Profile.dat";
+
     sim::World world;
+    world.set_save_path(save_profile_path);
     if (!world.init(options.data_dir, std::move(stage_table), std::move(npc_table)) ||
         !world.transfer_stage(options.stage_id, 90, 10, 8)) {
         std::cerr << "Error: failed to initialize World for stage " << options.stage_id << '\n';
@@ -406,12 +599,14 @@ int run(const EngineOptions& options) {
     }
 
     audio::AudioEngine audio;
-    audio.init();
+    audio.load_assets(pe);
+    audio.init_device();
 
     FixedStepClock clock;
     clock.reset(clock.elapsed_ms());
     InputState input;
     GameStateMachine gsm;
+    gsm.set_title_default_cursor(formats::profile_exists(save_profile_path) ? 1 : 0);
     if (options.start_in_action) {
         InputState tmp;
         tmp.held = bindings.ok;
@@ -435,11 +630,47 @@ int run(const EngineOptions& options) {
         clock.wait_for_next_tick();
         input.poll_raylib(bindings, cfg.use_joystick);
         input.update_triggers();
+
+        gsm.set_title_default_cursor(formats::profile_exists(save_profile_path) ? 1 : 0);
         gsm.step(input, bindings);
+
+        if (gsm.entered_title_this_tick()) {
+            audio.change_music(24); // Title BGM (Curly)
+        }
+        if (gsm.title_cursor_moved_this_tick()) {
+            audio.play_sfx(1);
+        }
+        if (gsm.entered_action_this_tick()) {
+            audio.play_sfx(18);
+            if (gsm.title_cursor() == 1 && formats::profile_exists(save_profile_path)) {
+                world.load_profile_from(save_profile_path);
+            } else if (!options.start_in_action) {
+                world.reset_new_game();
+                world.transfer_stage(13, 200, 10, 8);
+            }
+        }
+
         if (gsm.mode() == GameMode::Action && !gsm.is_escape_open()) {
             world.step(input.held, input.triggered, bindings);
             scene.sync_stage_textures(options.data_dir, world);
+            for (const auto& cmd : world.take_audio_commands()) {
+                switch (cmd.type) {
+                case sim::AudioCommandType::ChangeMusic:
+                    audio.change_music(cmd.id);
+                    break;
+                case sim::AudioCommandType::FadeMusic:
+                    audio.fade_music();
+                    break;
+                case sim::AudioCommandType::RecallMusic:
+                    audio.recall_music();
+                    break;
+                case sim::AudioCommandType::PlaySfx:
+                    audio.play_sfx(cmd.id, cmd.mode);
+                    break;
+                }
+            }
         }
+        audio.update();
         const int fps = clock.record_frame_and_get_fps(clock.elapsed_ms());
         renderer.render_frame(gsm, &scene, &world, fps, input.held, cfg_summary);
     }

@@ -28,6 +28,10 @@ void Player::init() {
     shock = 0;
     life = 3;
     max_life = 3;
+    life_br = 3;
+    life_br_wait = 0;
+    air = 1000;
+    air_get = 0;
     star = 0;
     equip = 0;
     ques = false;
@@ -234,6 +238,19 @@ void Player::act(bool allow_input,
         x += xm;
     }
     y += ym;
+
+    // Underwater air counter (0x4156C0 / PutMyAir 0x41A350).
+    if ((flag & TileFlag::kWater) != 0 && (equip & 0x10u) == 0) {
+        if ((cond & PlayerCond::kAlive) != 0 && air > 0) {
+            --air;
+        }
+        air_get = 60;
+    } else {
+        air = 1000;
+        if (air_get > 0) {
+            --air_get;
+        }
+    }
 }
 
 void Player::animate(bool allow_input,

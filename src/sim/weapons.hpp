@@ -55,6 +55,9 @@ public:
     void refill_all_ammo();
     void rotate_next();
     void rotate_prev();
+    void select_slot(std::size_t slot) noexcept;
+    void set_slots_and_selected(const std::array<WeaponSlot, kMaxWeapons>& slots,
+                                std::size_t selected) noexcept;
 
     void add_exp(std::int32_t amount);
     void lose_exp(std::int32_t amount);

@@ -72,6 +72,10 @@ struct Player {
 
     std::int32_t life = 3;
     std::int32_t max_life = 3;
+    std::int32_t life_br = 3;
+    std::int32_t life_br_wait = 0;
+    std::int32_t air = 1000;
+    std::int32_t air_get = 0;
     std::int32_t star = 0;
     std::uint32_t equip = 0;
     bool ques = false;

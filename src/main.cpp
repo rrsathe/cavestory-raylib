@@ -21,11 +21,13 @@ int main(int argc, char* argv[]) {
             options.config_path = argv[++i];
         } else if (arg == "--exe" && i + 1 < argc) {
             options.exe_path = argv[++i];
+        } else if (arg == "--save-dir" && i + 1 < argc) {
+            options.save_dir = argv[++i];
         } else if (arg == "--stage" && i + 1 < argc) {
             options.stage_id = std::atoi(argv[++i]);
         } else if (arg == "--help" || arg == "-h") {
             std::cout << "Usage: cavestory-raylib [--data-dir <path>] [--config <path>] [--exe <path>] "
-                         "[--stage <id>] [--start-action] [--windowed] [--headless-smoke]\n";
+                         "[--save-dir <path>] [--stage <id>] [--start-action] [--windowed] [--headless-smoke]\n";
             return 0;
         } else {
             std::cerr << "Unknown or incomplete argument: " << arg << '\n';

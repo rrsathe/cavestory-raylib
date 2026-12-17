@@ -94,6 +94,8 @@ void Renderer::render_frame(const core::GameStateMachine& gsm,
 
     if (gsm.mode() == core::GameMode::Action && scene != nullptr && world != nullptr) {
         scene->draw(*world, impl_->config.internal_width, impl_->config.internal_height, fps);
+    } else if (gsm.mode() == core::GameMode::Title && scene != nullptr) {
+        scene->draw_title(gsm);
     } else {
         const std::string mode_str(gsm.mode_name());
         DrawText("cavestory-raylib  [Milestone 1]", 10, 10, 10, RAYWHITE);

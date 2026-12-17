@@ -272,11 +272,24 @@ std::optional<TscTransferRequest> TscVm::step(const formats::TscScript& script,
             } else if (op == "CMU") {
                 world.set_bgm(args[0]);
             } else if (op == "FMU") {
-                world.set_bgm(0);
+                world.fade_bgm();
             } else if (op == "RMU") {
                 world.restore_bgm();
             } else if (op == "SOU") {
                 world.set_last_sfx(args[0]);
+            } else if (op == "SVP") {
+                world.save_profile_default();
+            } else if (op == "PS+") {
+                world.add_permit_stage(args[0], args[1]);
+            } else if (op == "SLP") {
+                world.open_stage_select();
+                mode_ = TscMode::Idle;
+                world.set_game_flags((world.game_flags() & ~4u) | 3u);
+                return std::nullopt;
+            } else if (op == "EQ+") {
+                world.player().equip |= static_cast<std::uint32_t>(args[0]);
+            } else if (op == "EQ-") {
+                world.player().equip &= ~static_cast<std::uint32_t>(args[0]);
             } else if (op == "FAO") {
                 world.start_fade_out(args[0]);
                 mode_ = TscMode::WaitFade;

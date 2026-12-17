@@ -29,6 +29,7 @@ public:
     static constexpr std::uint32_t kTitleInputDelayTicks = 10;  // 0x40F9B0 line 196 (9 < local_11c)
 
     void reset_to_opening() noexcept;
+    void set_title_default_cursor(int cursor) noexcept { title_default_cursor_ = (cursor != 0) ? 1 : 0; }
     void step(InputState& input, const ActionBindings& bindings) noexcept;
 
     [[nodiscard]] GameMode mode() const noexcept { return mode_; }
@@ -36,6 +37,9 @@ public:
     [[nodiscard]] std::uint32_t opening_ticks() const noexcept { return opening_ticks_; }
     [[nodiscard]] int title_cursor() const noexcept { return title_cursor_; }
     [[nodiscard]] std::uint32_t mode_ticks() const noexcept { return mode_ticks_; }
+    [[nodiscard]] bool entered_title_this_tick() const noexcept { return entered_title_this_tick_; }
+    [[nodiscard]] bool entered_action_this_tick() const noexcept { return entered_action_this_tick_; }
+    [[nodiscard]] bool title_cursor_moved_this_tick() const noexcept { return title_cursor_moved_this_tick_; }
     [[nodiscard]] std::string_view mode_name() const noexcept;
 
 private:
@@ -47,7 +51,11 @@ private:
     std::uint32_t opening_fade_ticks_ = 0;
     bool opening_finishing_ = false;
     int title_cursor_ = 0; // 0 = New, 1 = Load
+    int title_default_cursor_ = 0;
     std::uint32_t mode_ticks_ = 0;
+    bool entered_title_this_tick_ = false;
+    bool entered_action_this_tick_ = false;
+    bool title_cursor_moved_this_tick_ = false;
 };
 
 } // namespace cs::core

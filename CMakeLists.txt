@@ -28,6 +28,7 @@ add_executable(cavestory-raylib
     src/formats/assets.cpp
     src/formats/pbm.cpp
     src/formats/pe_resources.cpp
+    src/formats/profile.cpp
     src/formats/stage_data.cpp
     src/formats/tsc.cpp
     src/sim/map_collision.cpp
@@ -39,6 +40,8 @@ add_executable(cavestory-raylib
     src/render/renderer.cpp
     src/render/stage_scene.cpp
     src/audio/audio.cpp
+    src/audio/organya.cpp
+    src/audio/pixtone.cpp
 )
 
 target_include_directories(cavestory-raylib PRIVATE
