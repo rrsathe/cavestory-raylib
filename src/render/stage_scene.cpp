@@ -1,5 +1,7 @@
 #include "render/stage_scene.hpp"
 
+#include "formats/pbm.hpp"
+
 #include <raylib.h>
 
 #include <algorithm>
@@ -8,12 +10,13 @@
 namespace cs::render {
 namespace {
 
-Texture2D upload_pbm_texture(const formats::PbmImage& pbm) {
-    if (pbm.width <= 0 || pbm.height <= 0 || pbm.rgba.empty()) {
+Texture2D load_pbm_texture(const std::filesystem::path& path, bool apply_colorkey = true) {
+    formats::PbmImage pbm;
+    if (!formats::load_pbm(path, pbm, apply_colorkey)) {
         return Texture2D{};
     }
     Image img{};
-    img.data = const_cast<std::uint8_t*>(pbm.rgba.data());
+    img.data = pbm.rgba.data();
     img.width = pbm.width;
     img.height = pbm.height;
     img.mipmaps = 1;
@@ -23,15 +26,28 @@ Texture2D upload_pbm_texture(const formats::PbmImage& pbm) {
     return tex;
 }
 
+void unload_if_valid(Texture2D& tex) {
+    if (tex.id != 0) {
+        UnloadTexture(tex);
+        tex = Texture2D{};
+    }
+}
+
 } // namespace
 
 struct StageScene::GpuTextures {
+    Texture2D mychar{};
+    Texture2D bullet{};
+    Texture2D arms{};
+    Texture2D npc_sym{};
+    Texture2D npc_regu{};
+    Texture2D textbox{};
+    Texture2D face{};
+
     Texture2D tileset{};
     Texture2D background{};
-    Texture2D mychar{};
-    Texture2D npc_sym{};
     Texture2D npc_stage{};
-    bool uploaded = false;
+    bool persistent_loaded = false;
 };
 
 StageScene::StageScene() : gpu_(std::make_unique<GpuTextures>()) {}
@@ -40,128 +56,66 @@ StageScene::~StageScene() {
     unload_textures();
 }
 
-bool StageScene::load(const std::filesystem::path& data_dir,
-                      const formats::StageTableEntry& stage,
-                      int stage_id,
-                      const formats::NpcTable& npc_table) {
-    stage_ = stage;
-    stage_id_ = stage_id;
-    npc_table_ = &npc_table;
-
-    const std::filesystem::path stage_dir = data_dir / "Stage";
-    if (!formats::load_pxm(stage_dir / (stage.map + ".pxm"), map_)) {
-        return false;
-    }
-    if (!formats::load_pxa(stage_dir / (stage.parts + ".pxa"), pxa_)) {
-        return false;
-    }
-    if (!formats::load_pxe(stage_dir / (stage.map + ".pxe"), pxe_)) {
-        return false;
-    }
-    if (!formats::load_stage_tsc(data_dir, std::filesystem::path("Stage") / (stage.map + ".tsc"), tsc_)) {
-        return false;
-    }
-
-    if (!formats::load_pbm(stage_dir / ("Prt" + stage.parts + ".pbm"), img_tileset_)) {
-        return false;
-    }
-    if (!formats::load_pbm(data_dir / "MyChar.pbm", img_mychar_)) {
-        return false;
-    }
-    if (!formats::load_pbm(data_dir / "Npc" / "NpcSym.pbm", img_npc_sym_)) {
-        return false;
-    }
-
-    has_background_ = formats::load_pbm(data_dir / (stage.back + ".pbm"), img_background_, false);
-    has_npc_stage_ = formats::load_pbm(data_dir / "Npc" / ("Npc" + stage.npc + ".pbm"), img_npc_stage_);
-
-    // Verified spawn for Stage 13 (InitializeGame 0x41D550: TransferStage(13, 200, 10, 8)).
-    if (stage_id_ == 13) {
-        player_x_ = 10 * kTileSubpixels;
-        player_y_ = 8 * kTileSubpixels;
-    } else {
-        player_x_ = (static_cast<std::int32_t>(map_.width) / 2) * kTileSubpixels;
-        player_y_ = (static_cast<std::int32_t>(map_.height) / 2) * kTileSubpixels;
-    }
-    player_dir_ = 2;
-
-    frame_x_ = player_x_ - 160 * kSubpixelScale;
-    frame_y_ = player_y_ - 120 * kSubpixelScale;
-    clamp_camera();
-    return true;
-}
-
-bool StageScene::upload_textures() {
-    if (gpu_->uploaded) {
+bool StageScene::init_persistent_textures(const std::filesystem::path& data_dir) {
+    if (gpu_->persistent_loaded) {
         return true;
     }
-    gpu_->tileset = upload_pbm_texture(img_tileset_);
-    gpu_->mychar = upload_pbm_texture(img_mychar_);
-    gpu_->npc_sym = upload_pbm_texture(img_npc_sym_);
-    if (has_background_) {
-        gpu_->background = upload_pbm_texture(img_background_);
+    gpu_->mychar = load_pbm_texture(data_dir / "MyChar.pbm");
+    gpu_->bullet = load_pbm_texture(data_dir / "Bullet.pbm");
+    gpu_->arms = load_pbm_texture(data_dir / "Arms.pbm");
+    gpu_->npc_sym = load_pbm_texture(data_dir / "Npc" / "NpcSym.pbm");
+    gpu_->npc_regu = load_pbm_texture(data_dir / "Npc" / "NpcRegu.pbm");
+    gpu_->textbox = load_pbm_texture(data_dir / "TextBox.pbm");
+    gpu_->face = load_pbm_texture(data_dir / "Face.pbm");
+
+    gpu_->persistent_loaded =
+        gpu_->mychar.id != 0 && gpu_->bullet.id != 0 &&
+        gpu_->npc_sym.id != 0 && gpu_->textbox.id != 0;
+    return gpu_->persistent_loaded;
+}
+
+bool StageScene::sync_stage_textures(const std::filesystem::path& data_dir, const sim::World& world) {
+    if (loaded_generation_ == world.stage_generation() && gpu_->tileset.id != 0) {
+        return true;
     }
-    if (has_npc_stage_) {
-        gpu_->npc_stage = upload_pbm_texture(img_npc_stage_);
-    }
-    gpu_->uploaded = gpu_->tileset.id != 0 && gpu_->mychar.id != 0 && gpu_->npc_sym.id != 0;
-    return gpu_->uploaded;
+    unload_if_valid(gpu_->tileset);
+    unload_if_valid(gpu_->background);
+    unload_if_valid(gpu_->npc_stage);
+
+    const auto& st = world.stage();
+    gpu_->tileset = load_pbm_texture(data_dir / "Stage" / ("Prt" + st.parts + ".pbm"));
+    gpu_->background = load_pbm_texture(data_dir / (st.back + ".pbm"), false);
+    gpu_->npc_stage = load_pbm_texture(data_dir / "Npc" / ("Npc" + st.npc + ".pbm"));
+    loaded_generation_ = world.stage_generation();
+    return gpu_->tileset.id != 0;
 }
 
 void StageScene::unload_textures() {
-    if (!gpu_ || !gpu_->uploaded) {
+    if (!gpu_) {
         return;
     }
-    if (gpu_->tileset.id != 0)    UnloadTexture(gpu_->tileset);
-    if (gpu_->background.id != 0) UnloadTexture(gpu_->background);
-    if (gpu_->mychar.id != 0)     UnloadTexture(gpu_->mychar);
-    if (gpu_->npc_sym.id != 0)    UnloadTexture(gpu_->npc_sym);
-    if (gpu_->npc_stage.id != 0)  UnloadTexture(gpu_->npc_stage);
-    *gpu_ = GpuTextures{};
+    unload_if_valid(gpu_->mychar);
+    unload_if_valid(gpu_->bullet);
+    unload_if_valid(gpu_->arms);
+    unload_if_valid(gpu_->npc_sym);
+    unload_if_valid(gpu_->npc_regu);
+    unload_if_valid(gpu_->textbox);
+    unload_if_valid(gpu_->face);
+    unload_if_valid(gpu_->tileset);
+    unload_if_valid(gpu_->background);
+    unload_if_valid(gpu_->npc_stage);
+    gpu_->persistent_loaded = false;
+    loaded_generation_ = 0;
 }
 
-void StageScene::clamp_camera() noexcept {
-    const std::int32_t max_x = ((static_cast<std::int32_t>(map_.width) - 1) * 16 - 320) * kSubpixelScale;
-    const std::int32_t max_y = ((static_cast<std::int32_t>(map_.height) - 1) * 16 - 240) * kSubpixelScale;
+void StageScene::draw(const sim::World& world, int internal_w, int internal_h, int fps) const {
+    const int cam_px_x = world.frame_x() / sim::kSubpixel;
+    const int cam_px_y = world.frame_y() / sim::kSubpixel;
+    const auto& map = world.map();
+    const auto& pxa = world.pxa();
 
-    if (frame_x_ < 0) frame_x_ = 0;
-    if (frame_y_ < 0) frame_y_ = 0;
-    if (max_x > 0 && frame_x_ > max_x) frame_x_ = max_x;
-    if (max_y > 0 && frame_y_ > max_y) frame_y_ = max_y;
-    if (max_x <= 0) frame_x_ = 0;
-    if (max_y <= 0) frame_y_ = 0;
-}
-
-void StageScene::update_preview(std::uint32_t held_keys, const core::ActionBindings& bindings) {
-    constexpr std::int32_t kPreviewSpeed = 2 * kSubpixelScale;
-    if ((held_keys & bindings.left) != 0) {
-        player_x_ -= kPreviewSpeed;
-        player_dir_ = 0;
-    }
-    if ((held_keys & bindings.right) != 0) {
-        player_x_ += kPreviewSpeed;
-        player_dir_ = 2;
-    }
-    if ((held_keys & bindings.up) != 0) {
-        player_y_ -= kPreviewSpeed;
-    }
-    if ((held_keys & bindings.down) != 0) {
-        player_y_ += kPreviewSpeed;
-    }
-
-    const std::int32_t target_x = player_x_ - 160 * kSubpixelScale;
-    const std::int32_t target_y = player_y_ - 120 * kSubpixelScale;
-    frame_x_ += (target_x - frame_x_) / 8;
-    frame_y_ += (target_y - frame_y_) / 8;
-    clamp_camera();
-}
-
-void StageScene::draw(int internal_w, int internal_h, int fps) const {
-    const int cam_px_x = frame_x_ / kSubpixelScale;
-    const int cam_px_y = frame_y_ / kSubpixelScale;
-
-    // 1. Background (bkType == 4 is solid black; otherwise tiled background texture).
-    if (stage_.bk_type != 4 && gpu_->background.id != 0) {
+    // 1. Background
+    if (world.stage().bk_type != 4 && gpu_->background.id != 0) {
         const int bw = gpu_->background.width;
         const int bh = gpu_->background.height;
         const int start_x = -(cam_px_x / 2) % bw;
@@ -175,20 +129,19 @@ void StageScene::draw(int internal_w, int internal_h, int fps) const {
 
     const int tile_start_x = std::max(0, (cam_px_x + 8) / 16 - 1);
     const int tile_start_y = std::max(0, (cam_px_y + 8) / 16 - 1);
-    const int tile_end_x = std::min(static_cast<int>(map_.width), tile_start_x + 22);
-    const int tile_end_y = std::min(static_cast<int>(map_.height), tile_start_y + 17);
+    const int tile_end_x = std::min(static_cast<int>(map.width), tile_start_x + 22);
+    const int tile_end_y = std::min(static_cast<int>(map.height), tile_start_y + 17);
 
     // 2. Back tile layer (PutStage_Back 0x413AF0: attr < 0x20).
     for (int ty = tile_start_y; ty < tile_end_y; ++ty) {
         for (int tx = tile_start_x; tx < tile_end_x; ++tx) {
-            const std::uint8_t attr = pxa_.attribute_at(map_, tx, ty);
+            const std::uint8_t attr = pxa.attribute_at(map, tx, ty);
             if (attr < 0x20) {
-                const std::uint8_t tile = map_.tile_at(tx, ty);
+                const std::uint8_t tile = map.tile_at(tx, ty);
                 const Rectangle src{
                     static_cast<float>((tile % 16) * 16),
                     static_cast<float>((tile / 16) * 16),
-                    16.0f,
-                    16.0f
+                    16.0f, 16.0f
                 };
                 const Vector2 dst{
                     static_cast<float>(tx * 16 - 8 - cam_px_x),
@@ -199,48 +152,78 @@ void StageScene::draw(int internal_w, int internal_h, int fps) const {
         }
     }
 
-    // 3. Entities (PutNpChar 0x46F810 bounds + PutMyChar 0x415250).
-    if (npc_table_ != nullptr) {
-        for (const auto& ent : pxe_.entities) {
-            if (ent.code_char <= 0 || static_cast<std::size_t>(ent.code_char) >= npc_table_->entries.size()) {
+    // 3. NPCs (PutNpChar 0x46F810)
+    for (const auto& npc : world.npcs().npcs()) {
+        if ((npc.cond & sim::NpcCond::kAlive) == 0 || npc.src_w <= 0 || npc.src_h <= 0) {
+            continue;
+        }
+        const Texture2D* tex = &gpu_->npc_sym;
+        if (npc.surf == 21 && gpu_->npc_stage.id != 0) {
+            tex = &gpu_->npc_stage;
+        } else if (npc.surf == 23 && gpu_->npc_regu.id != 0) {
+            tex = &gpu_->npc_regu;
+        } else if (npc.surf == 16 && gpu_->mychar.id != 0) {
+            tex = &gpu_->mychar;
+        }
+        if (tex->id == 0) {
+            continue;
+        }
+        const int view_x = (npc.direct == 0) ? npc.view.front : npc.view.back;
+        const int sx = (npc.x - view_x) / sim::kSubpixel - cam_px_x;
+        const int sy = (npc.y - npc.view.top) / sim::kSubpixel - cam_px_y;
+        const Rectangle src{
+            static_cast<float>(npc.src_x),
+            static_cast<float>(npc.src_y),
+            static_cast<float>(npc.src_w),
+            static_cast<float>(npc.src_h)
+        };
+        DrawTextureRec(*tex, src, Vector2{static_cast<float>(sx), static_cast<float>(sy)}, WHITE);
+    }
+
+    // 4. Bullets (Bullet.pbm)
+    if (gpu_->bullet.id != 0) {
+        for (const auto& b : world.weapons().bullets()) {
+            if (!b.active) {
                 continue;
             }
-            const auto& info = npc_table_->entries[static_cast<std::size_t>(ent.code_char)];
-            const int sx = (ent.x * 16 - info.view.front) - cam_px_x;
-            const int sy = (ent.y * 16 - info.view.top) - cam_px_y;
-            const int sw = std::max(8, static_cast<int>(info.view.front + info.view.back));
-            const int sh = std::max(8, static_cast<int>(info.view.top + info.view.bottom));
-            if (ent.code_char == 18 && gpu_->npc_sym.id != 0) {
-                // Door entity (code 18) sprite in NpcSym.pbm (224, 16, 16, 24)
-                DrawTextureRec(gpu_->npc_sym, Rectangle{224.0f, 16.0f, 16.0f, 24.0f},
-                               Vector2{static_cast<float>(sx), static_cast<float>(sy)}, WHITE);
-            } else {
-                DrawRectangleLines(sx, sy, sw, sh, Color{255, 220, 64, 200});
-            }
+            const int sx = (b.x / sim::kSubpixel - 8) - cam_px_x;
+            const int sy = (b.y / sim::kSubpixel - 8) - cam_px_y;
+            const Rectangle src{
+                static_cast<float>(b.src_x),
+                static_cast<float>(b.src_y),
+                static_cast<float>(b.src_w),
+                static_cast<float>(b.src_h)
+            };
+            DrawTextureRec(gpu_->bullet, src, Vector2{static_cast<float>(sx), static_cast<float>(sy)}, WHITE);
         }
     }
 
-    // Quote sprite (PutMyChar 0x415250: 16x16 at (0,0) left or (0,16) right, view=(8,8)).
-    {
-        const Rectangle my_src{0.0f, player_dir_ == 0 ? 0.0f : 16.0f, 16.0f, 16.0f};
-        const Vector2 my_dst{
-            static_cast<float>((player_x_ / kSubpixelScale - 8) - cam_px_x),
-            static_cast<float>((player_y_ / kSubpixelScale - 8) - cam_px_y)
+    // 5. Player (PutMyChar 0x415250)
+    const auto& p = world.player();
+    if ((p.cond & sim::PlayerCond::kAlive) != 0 &&
+        (p.cond & sim::PlayerCond::kHidden) == 0 &&
+        ((p.shock / 2) & 1) == 0) {
+        const int px = (p.x - p.view.front) / sim::kSubpixel - cam_px_x;
+        const int py = (p.y - p.view.top) / sim::kSubpixel - cam_px_y;
+        const Rectangle psrc{
+            static_cast<float>(p.src_x),
+            static_cast<float>(p.src_y),
+            static_cast<float>(p.src_w),
+            static_cast<float>(p.src_h)
         };
-        DrawTextureRec(gpu_->mychar, my_src, my_dst, WHITE);
+        DrawTextureRec(gpu_->mychar, psrc, Vector2{static_cast<float>(px), static_cast<float>(py)}, WHITE);
     }
 
-    // 4. Front tile layer (PutStage_Front 0x413C60: 0x40 <= attr < 0x80, plus attr==0x43 snack).
+    // 6. Front tile layer (PutStage_Front 0x413C60)
     for (int ty = tile_start_y; ty < tile_end_y; ++ty) {
         for (int tx = tile_start_x; tx < tile_end_x; ++tx) {
-            const std::uint8_t attr = pxa_.attribute_at(map_, tx, ty);
+            const std::uint8_t attr = pxa.attribute_at(map, tx, ty);
             if (attr >= 0x40 && attr < 0x80) {
-                const std::uint8_t tile = map_.tile_at(tx, ty);
+                const std::uint8_t tile = map.tile_at(tx, ty);
                 const Rectangle src{
                     static_cast<float>((tile % 16) * 16),
                     static_cast<float>((tile / 16) * 16),
-                    16.0f,
-                    16.0f
+                    16.0f, 16.0f
                 };
                 const Vector2 dst{
                     static_cast<float>(tx * 16 - 8 - cam_px_x),
@@ -254,13 +237,71 @@ void StageScene::draw(int internal_w, int internal_h, int fps) const {
         }
     }
 
-    // 5. Minimal Milestone 1 HUD.
-    char hud[128];
-    std::snprintf(hud, sizeof(hud), "Stage %d: %s (%ux%u) | %d FPS",
-                  stage_id_, stage_.name.c_str(),
-                  static_cast<unsigned>(map_.width), static_cast<unsigned>(map_.height), fps);
-    DrawRectangle(0, 0, internal_w, 14, Color{0, 0, 0, 160});
-    DrawText(hud, 4, 2, 10, RAYWHITE);
+    // 7. HUD (HP + current weapon + stage banner)
+    {
+        char hud[96];
+        const auto* w = world.weapons().current_weapon();
+        if (w) {
+            std::snprintf(hud, sizeof(hud), "HP %d/%d  WPN %d Lv%d (%d) | %d FPS",
+                          p.life, p.max_life, w->code, w->level, w->exp, fps);
+        } else {
+            std::snprintf(hud, sizeof(hud), "HP %d/%d | %d FPS", p.life, p.max_life, fps);
+        }
+        DrawRectangle(8, 8, 176, 14, Color{0, 0, 0, 160});
+        DrawText(hud, 12, 10, 10, RAYWHITE);
+
+        if (world.stage_name_timer() > 0) {
+            const int tw = MeasureText(world.stage().name.c_str(), 10);
+            DrawRectangle((internal_w - tw) / 2 - 6, 48, tw + 12, 16, Color{0, 0, 0, 180});
+            DrawText(world.stage().name.c_str(), (internal_w - tw) / 2, 51, 10, RAYWHITE);
+        }
+    }
+
+    // 8. Textbox (PutTextScript 0x421F10)
+    const auto& tb = world.tsc_vm().textbox();
+    if (tb.visible) {
+        const int box_y = tb.top_box ? 22 : 174;
+        if (tb.frame_visible && gpu_->textbox.id != 0) {
+            DrawTextureRec(gpu_->textbox, Rectangle{0.0f, 0.0f, 244.0f, 8.0f},
+                           Vector2{38.0f, static_cast<float>(box_y - 10)}, WHITE);
+            for (int row = 1; row < 7; ++row) {
+                DrawTextureRec(gpu_->textbox, Rectangle{0.0f, 8.0f, 244.0f, 8.0f},
+                               Vector2{38.0f, static_cast<float>(box_y - 10 + row * 8)}, WHITE);
+            }
+            DrawTextureRec(gpu_->textbox, Rectangle{0.0f, 16.0f, 244.0f, 8.0f},
+                           Vector2{38.0f, static_cast<float>(box_y - 10 + 56)}, WHITE);
+        }
+
+        if (tb.face_id != 0 && gpu_->face.id != 0) {
+            const int fx = (tb.face_id % 6) * 48;
+            const int fy = (tb.face_id / 6) * 48;
+            DrawTextureRec(gpu_->face,
+                           Rectangle{static_cast<float>(fx), static_cast<float>(fy), 48.0f, 48.0f},
+                           Vector2{static_cast<float>(tb.face_x / sim::kSubpixel), static_cast<float>(box_y - 3)},
+                           WHITE);
+        }
+
+        const int text_x = (tb.face_id == 0) ? 52 : 108;
+        for (int line = 0; line < 3; ++line) {
+            if (!tb.lines[static_cast<std::size_t>(line)].empty()) {
+                DrawText(tb.lines[static_cast<std::size_t>(line)].c_str(),
+                         text_x, box_y + line * 16, 10, RAYWHITE);
+            }
+        }
+
+        if (tb.yes_no_active && gpu_->textbox.id != 0) {
+            DrawTextureRec(gpu_->textbox, Rectangle{152.0f, 48.0f, 92.0f, 32.0f},
+                           Vector2{216.0f, 144.0f}, WHITE);
+            DrawTextureRec(gpu_->textbox, Rectangle{112.0f, 88.0f, 16.0f, 16.0f},
+                           Vector2{static_cast<float>(tb.yes_no_cursor * 41 + 211), 154.0f}, WHITE);
+        }
+    }
+
+    // 9. Fade overlay (0..16 ticks)
+    if (world.fade_alpha_ticks() > 0) {
+        const auto alpha = static_cast<unsigned char>(std::clamp(world.fade_alpha_ticks() * 16, 0, 255));
+        DrawRectangle(0, 0, internal_w, internal_h, Color{0, 0, 0, alpha});
+    }
 }
 
 } // namespace cs::render

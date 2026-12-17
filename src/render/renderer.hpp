@@ -8,6 +8,10 @@ namespace cs::core {
 class GameStateMachine;
 }
 
+namespace cs::sim {
+class World;
+}
+
 namespace cs::render {
 
 class StageScene;
@@ -39,6 +43,7 @@ public:
     void end_frame();
     void render_frame(const core::GameStateMachine& gsm,
                       const StageScene* scene,
+                      const sim::World* world,
                       int fps,
                       std::uint32_t held_keys,
                       const std::string& config_summary);

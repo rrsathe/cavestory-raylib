@@ -86,13 +86,14 @@ void Renderer::end_frame() {
 
 void Renderer::render_frame(const core::GameStateMachine& gsm,
                             const StageScene* scene,
+                            const sim::World* world,
                             int fps,
                             std::uint32_t held_keys,
                             const std::string& config_summary) {
     begin_frame();
 
-    if (gsm.mode() == core::GameMode::Action && scene != nullptr) {
-        scene->draw(impl_->config.internal_width, impl_->config.internal_height, fps);
+    if (gsm.mode() == core::GameMode::Action && scene != nullptr && world != nullptr) {
+        scene->draw(*world, impl_->config.internal_width, impl_->config.internal_height, fps);
     } else {
         const std::string mode_str(gsm.mode_name());
         DrawText("cavestory-raylib  [Milestone 1]", 10, 10, 10, RAYWHITE);

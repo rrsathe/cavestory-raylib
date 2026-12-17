@@ -30,6 +30,11 @@ add_executable(cavestory-raylib
     src/formats/pe_resources.cpp
     src/formats/stage_data.cpp
     src/formats/tsc.cpp
+    src/sim/map_collision.cpp
+    src/sim/npc.cpp
+    src/sim/player.cpp
+    src/sim/tsc_vm.cpp
+    src/sim/weapons.cpp
     src/sim/world.cpp
     src/render/renderer.cpp
     src/render/stage_scene.cpp

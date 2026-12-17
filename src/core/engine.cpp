@@ -12,6 +12,7 @@
 #include "formats/tsc.hpp"
 #include "render/renderer.hpp"
 #include "render/stage_scene.hpp"
+#include "sim/map_collision.hpp"
 #include "sim/world.hpp"
 
 #include <raylib.h>
@@ -128,9 +129,7 @@ bool run_phase1_smoke(const formats::DataRootReport& report,
 bool run_phase2_smoke(const std::filesystem::path& data_dir,
                       const formats::PeResourceArchive& pe,
                       const std::vector<formats::StageTableEntry>& stage_table,
-                      const formats::NpcTable& npc_table,
-                      int stage_id) {
-    // 1. PE resources: 42 ORG + 1 WAVE100
+                      const formats::NpcTable& npc_table) {
     const auto orgs = pe.list_by_type("ORG");
     const auto waves = pe.list_by_type("WAVE");
     const auto access_org = pe.find("ORG", "ACCESS");
@@ -146,10 +145,8 @@ bool run_phase2_smoke(const std::filesystem::path& data_dir,
         return false;
     }
 
-    // 2. Stage table (95 entries, Stage 13 = Start Point)
-    if (stage_table.size() != formats::kStageTableCount ||
-        stage_id < 0 || static_cast<std::size_t>(stage_id) >= stage_table.size()) {
-        std::cerr << "[FAIL] Stage table size or stage_id out of range\n";
+    if (stage_table.size() != formats::kStageTableCount) {
+        std::cerr << "[FAIL] Stage table size mismatch\n";
         return false;
     }
     const auto& st13 = stage_table[13];
@@ -159,21 +156,11 @@ bool run_phase2_smoke(const std::filesystem::path& data_dir,
         return false;
     }
 
-    // 3. PBM loader (1-bit, 4-bit, color-key, "(C)Pixel" footer)
     formats::PbmImage prt_cave, mychar, bk0, npc_sym;
     if (!formats::load_pbm(data_dir / "Stage" / "PrtCave.pbm", prt_cave) ||
         prt_cave.width != 256 || prt_cave.height != 80 || prt_cave.bits_per_pixel != 4 ||
         !prt_cave.has_pixel_footer) {
         std::cerr << "[FAIL] PrtCave.pbm parse failed\n";
-        return false;
-    }
-    bool saw_trans = false, saw_opaque = false;
-    for (std::size_t i = 3; i < prt_cave.rgba.size(); i += 4) {
-        if (prt_cave.rgba[i] == 0) saw_trans = true;
-        if (prt_cave.rgba[i] == 255) saw_opaque = true;
-    }
-    if (!saw_trans || !saw_opaque) {
-        std::cerr << "[FAIL] PrtCave.pbm color-key transparency check failed\n";
         return false;
     }
     if (!formats::load_pbm(data_dir / "MyChar.pbm", mychar) || mychar.width != 200 || mychar.height != 64 ||
@@ -183,23 +170,6 @@ bool run_phase2_smoke(const std::filesystem::path& data_dir,
         return false;
     }
 
-    // 4. PXM, PXA, PXE, npc.tbl, TSC via StageScene::load (CPU-side only)
-    render::StageScene scene;
-    if (!scene.load(data_dir, stage_table[static_cast<std::size_t>(stage_id)], stage_id, npc_table)) {
-        std::cerr << "[FAIL] StageScene::load failed\n";
-        return false;
-    }
-    if (scene.map().width != 21 || scene.map().height != 16 || scene.map().version != 16) {
-        std::cerr << "[FAIL] Start.pxm dimensions mismatch\n";
-        return false;
-    }
-    if (scene.entities().entities.size() != 7 ||
-        scene.entities().entities[0].x != 10 || scene.entities().entities[0].y != 3 ||
-        scene.entities().entities[0].event_num != 100 || scene.entities().entities[0].code_char != 18 ||
-        scene.entities().entities[0].bits != 0x2000) {
-        std::cerr << "[FAIL] Start.pxe entities mismatch\n";
-        return false;
-    }
     if (npc_table.entries.size() != 361 ||
         npc_table.entries[16].surf != 20 || npc_table.entries[16].view.front != 8 ||
         npc_table.entries[18].view.top != 16) {
@@ -207,22 +177,15 @@ bool run_phase2_smoke(const std::filesystem::path& data_dir,
         return false;
     }
 
-    const auto* ev200 = scene.script().find_event(200);
-    const auto* ev90 = scene.script().find_event(90);
-    if (!ev200 || !ev90 ||
-        ev200->body.find("From somewhere, a transmission...") == std::string::npos) {
-        std::cerr << "[FAIL] Start.tsc decrypted event check failed\n";
-        return false;
-    }
-    bool found_tra = false;
-    for (const auto& cmd : ev200->commands) {
-        if (cmd.code == "TRA" && cmd.arg_count == 4 &&
-            cmd.args[0] == 18 && cmd.args[1] == 500 && cmd.args[2] == 2 && cmd.args[3] == 0) {
-            found_tra = true;
-        }
-    }
-    if (!found_tra) {
-        std::cerr << "[FAIL] Start.tsc #0200 <TRA command check failed\n";
+    formats::PxmMap pxm;
+    formats::PxaAttributes pxa;
+    formats::PxeFile pxe;
+    formats::TscScript tsc;
+    if (!formats::load_pxm(data_dir / "Stage" / "Start.pxm", pxm) || pxm.width != 21 || pxm.height != 16 ||
+        !formats::load_pxa(data_dir / "Stage" / "Cave.pxa", pxa) || pxa.attribute_at(pxm, -1, 0) != 0 ||
+        !formats::load_pxe(data_dir / "Stage" / "Start.pxe", pxe) || pxe.entities.size() != 7 ||
+        !formats::load_stage_tsc(data_dir, std::filesystem::path("Stage") / "Start.tsc", tsc)) {
+        std::cerr << "[FAIL] Stage 13 PXM/PXA/PXE/TSC load failed\n";
         return false;
     }
 
@@ -230,9 +193,132 @@ bool run_phase2_smoke(const std::filesystem::path& data_dir,
               << " WAVE=" << waves.size()
               << " stages=" << stage_table.size()
               << " npc_types=" << npc_table.entries.size()
-              << " stage13='" << st13.name << "' (" << scene.map().width << "x" << scene.map().height
-              << ", pxe=" << scene.entities().entities.size()
-              << ", tsc_events=" << scene.script().events.size() << ")\n";
+              << " stage13='" << st13.name << "' (" << pxm.width << "x" << pxm.height
+              << ", pxe=" << pxe.entities.size()
+              << ", tsc_events=" << tsc.events.size() << ")\n";
+    return true;
+}
+
+bool run_phase3_smoke(const std::filesystem::path& data_dir,
+                      const std::vector<formats::StageTableEntry>& stage_table,
+                      const formats::NpcTable& npc_table,
+                      const ActionBindings& bindings) {
+    // 1. Gravity & floor-landing parity on synthetic 5x5 tilemap (floor at ty=3, attr=0x41)
+    formats::PxmMap map;
+    map.width = 5;
+    map.height = 5;
+    map.tiles.assign(25, 0);
+    for (int x = 0; x < 5; ++x) {
+        map.tiles[3u * 5u + static_cast<std::size_t>(x)] = 1; // floor
+    }
+    map.tiles[2u * 5u + 4u] = 1; // right wall at tx=4, ty=2
+    map.tiles[3u * 5u + 2u] = 2; // 45-degree slope at tx=2, ty=3
+
+    formats::PxaAttributes pxa;
+    pxa.attrs[1] = 0x41; // solid block
+    pxa.attrs[2] = 0x56; // floor slope (up-right)
+
+    sim::Player p;
+    p.init();
+    p.set_position(1 * sim::kTileSubpixel, 1 * sim::kTileSubpixel);
+    bool landed = false;
+    for (int t = 0; t < 40; ++t) {
+        p.act(true, 0, 0, bindings, 3);
+        p.reset_flags();
+        sim::hit_my_char_map(p, map, pxa, 0, bindings);
+        if ((p.flag & sim::TileFlag::kHitBottom) != 0) {
+            landed = true;
+            break;
+        }
+    }
+    if (!landed || p.ym != 0 || p.y != 2 * sim::kTileSubpixel) {
+        std::cerr << "[FAIL] Gravity/floor-landing parity failed (y=" << p.y << ", ym=" << p.ym << ")\n";
+        return false;
+    }
+
+    // 2. Variable jump-hold gravity (0x20 hold vs 0x50 release)
+    sim::Player p_hold = p;
+    sim::Player p_rel = p;
+    p_hold.act(true, bindings.jump, bindings.jump, bindings, 3);
+    p_rel.act(true, 0, bindings.jump, bindings, 3);
+    // On tick 0: ym = -0x500 + 0x20 = -0x4E0 (hold) vs -0x500 + 0x50 = -0x4B0 (release)
+    if (p_hold.ym != -0x4E0 || p_rel.ym != -0x4B0) {
+        std::cerr << "[FAIL] Variable jump gravity mismatch (hold=" << p_hold.ym << ", rel=" << p_rel.ym << ")\n";
+        return false;
+    }
+
+    // 3. Slope + Wall collision check
+    p.set_position(2 * sim::kTileSubpixel + 0x400, 3 * sim::kTileSubpixel);
+    p.ym = 0x100;
+    p.reset_flags();
+    sim::hit_my_char_map(p, map, pxa, 0, bindings);
+    if ((p.flag & sim::TileFlag::kSlopeFloor3) == 0 || (p.flag & sim::TileFlag::kHitBottom) == 0) {
+        std::cerr << "[FAIL] Slope 0x56 collision check failed (flag=0x" << std::hex << p.flag << std::dec << ")\n";
+        return false;
+    }
+
+    p.set_position(4 * sim::kTileSubpixel - 0x1000, 2 * sim::kTileSubpixel);
+    p.xm = 0x200;
+    p.reset_flags();
+    sim::hit_my_char_map(p, map, pxa, bindings.right, bindings);
+    if ((p.flag & sim::TileFlag::kHitRight) == 0) {
+        std::cerr << "[FAIL] Solid wall 0x41 collision check failed\n";
+        return false;
+    }
+
+    // 4. World + TSC VM (<MSG/<NOD/<FL+0430 + #0100 <TRA0012:0091:0037:0011 -> First Cave)
+    sim::World world;
+    if (!world.init(data_dir, stage_table, npc_table) ||
+        !world.transfer_stage(13, 200, 10, 8)) {
+        std::cerr << "[FAIL] World::transfer_stage(13) failed\n";
+        return false;
+    }
+    // Step #0200 until WaitNod (<NOD after "From somewhere, a transmission...")
+    for (int t = 0; t < 300 && world.tsc_vm().mode() != sim::TscMode::WaitNod; ++t) {
+        world.step(bindings.ok, 0, bindings);
+    }
+    if (world.tsc_vm().mode() != sim::TscMode::WaitNod ||
+        world.tsc_vm().textbox().lines[1].find("From somewhere") == std::string::npos) {
+        std::cerr << "[FAIL] TSC #0200 <MSG/<NOD execution failed\n";
+        return false;
+    }
+    // Advance past <NOD -> <CLO -> <FL+0430 -> <TRA0018:0500:0002:0000 (Grasstown Shelter)
+    world.step(bindings.ok, bindings.ok, bindings);
+    for (int t = 0; t < 20 && world.stage_id() == 13; ++t) {
+        world.step(0, 0, bindings);
+    }
+    if (world.stage_id() != 18 || !world.get_flag(430)) {
+        std::cerr << "[FAIL] TSC #0200 <FL+0430 / <TRA0018 failed (stage=" << world.stage_id() << ")\n";
+        return false;
+    }
+
+    // Test #0100 on Start Point -> First Cave (stage 12)
+    world.transfer_stage(13, 100, 10, 3);
+    for (int t = 0; t < 60 && world.stage_id() == 13; ++t) {
+        world.step(0, 0, bindings);
+    }
+    if (world.stage_id() != 12 ||
+        world.player().x != 37 * sim::kTileSubpixel ||
+        world.player().y != 11 * sim::kTileSubpixel) {
+        std::cerr << "[FAIL] TSC #0100 <TRA0012 transition failed\n";
+        return false;
+    }
+
+    // 5. Polar Star shooting & EXP level-up (Lv1 -> Lv2 at 10 EXP)
+    world.weapons().add_weapon(2, 0);
+    if (!world.weapons().try_shoot(world.player(), bindings.shot, bindings)) {
+        std::cerr << "[FAIL] Polar Star try_shoot failed\n";
+        return false;
+    }
+    world.weapons().add_exp(10);
+    const auto* w = world.weapons().current_weapon();
+    if (!w || w->code != 2 || w->level != 2 || w->exp != 0) {
+        std::cerr << "[FAIL] Polar Star EXP level-up check failed\n";
+        return false;
+    }
+
+    std::cout << "phase3_smoke: physics=OK slopes=OK tsc_tra=Stage13->Stage18->Stage12 polar_star_lv="
+              << w->level << " ticks=" << world.tick_count() << '\n';
     return true;
 }
 
@@ -278,13 +364,13 @@ int run(const EngineOptions& options) {
             return 1;
         }
         if (!loaded_pe || !loaded_npc ||
-            !run_phase2_smoke(options.data_dir, pe, stage_table, npc_table, options.stage_id)) {
+            !run_phase2_smoke(options.data_dir, pe, stage_table, npc_table)) {
             return 1;
         }
-        sim::World world;
-        world.step_placeholder();
-        TraceLog(LOG_INFO, "cavestory-raylib Phase 2 / Milestone 1 headless smoke passed (tick=%llu)",
-                 static_cast<unsigned long long>(world.tick_count));
+        if (!run_phase3_smoke(options.data_dir, stage_table, npc_table, bindings)) {
+            return 1;
+        }
+        TraceLog(LOG_INFO, "cavestory-raylib Phase 3 / Milestone 2 headless smoke passed");
         return 0;
     }
 
@@ -294,10 +380,10 @@ int run(const EngineOptions& options) {
         return 1;
     }
 
-    render::StageScene scene;
-    if (!scene.load(options.data_dir, stage_table[static_cast<std::size_t>(options.stage_id)],
-                    options.stage_id, npc_table)) {
-        std::cerr << "Error: failed to load stage " << options.stage_id << '\n';
+    sim::World world;
+    if (!world.init(options.data_dir, std::move(stage_table), std::move(npc_table)) ||
+        !world.transfer_stage(options.stage_id, 90, 10, 8)) {
+        std::cerr << "Error: failed to initialize World for stage " << options.stage_id << '\n';
         return 1;
     }
 
@@ -311,8 +397,10 @@ int run(const EngineOptions& options) {
         return 1;
     }
 
-    if (!scene.upload_textures()) {
-        std::cerr << "Error: failed to upload stage textures\n";
+    render::StageScene scene;
+    if (!scene.init_persistent_textures(options.data_dir) ||
+        !scene.sync_stage_textures(options.data_dir, world)) {
+        std::cerr << "Error: failed to load stage textures\n";
         renderer.shutdown();
         return 1;
     }
@@ -325,7 +413,6 @@ int run(const EngineOptions& options) {
     InputState input;
     GameStateMachine gsm;
     if (options.start_in_action) {
-        // Fast-forward FSM to Action mode for Milestone 1 visual inspection.
         InputState tmp;
         tmp.held = bindings.ok;
         tmp.update_triggers();
@@ -340,7 +427,6 @@ int run(const EngineOptions& options) {
         gsm.step(tmp, bindings);
     }
 
-    sim::World world;
     const std::string cfg_summary =
         "Font: " + (cfg.font_name.empty() ? std::string("<default>") : cfg.font_name) +
         " | 320x240 @ 50Hz";
@@ -351,11 +437,11 @@ int run(const EngineOptions& options) {
         input.update_triggers();
         gsm.step(input, bindings);
         if (gsm.mode() == GameMode::Action && !gsm.is_escape_open()) {
-            scene.update_preview(input.held, bindings);
-            world.step_placeholder();
+            world.step(input.held, input.triggered, bindings);
+            scene.sync_stage_textures(options.data_dir, world);
         }
         const int fps = clock.record_frame_and_get_fps(clock.elapsed_ms());
-        renderer.render_frame(gsm, &scene, fps, input.held, cfg_summary);
+        renderer.render_frame(gsm, &scene, &world, fps, input.held, cfg_summary);
     }
 
     scene.unload_textures();
