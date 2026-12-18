@@ -25,156 +25,162 @@ constexpr std::array<TscOpcodeInfo, 90> kTscOpcodes = {{
     {"UNJ", 2}, {"WAI", 1}, {"WAS", 0}, {"YNJ", 1}, {"ZAM", 0}, {"SIL", 1},
 }};
 
-bool read_and_decrypt(const std::filesystem::path& path, std::string& out_text) {
-    std::ifstream file(path, std::ios::binary | std::ios::ate);
-    if (!file) {
-        return false;
-    }
-    const std::streamsize size_s = file.tellg();
-    if (size_s < 0) {
-        return false;
-    }
-    std::vector<std::uint8_t> buf(static_cast<std::size_t>(size_s));
-    file.seekg(0, std::ios::beg);
-    if (size_s > 0 && !file.read(reinterpret_cast<char*>(buf.data()), size_s)) {
-        return false;
-    }
-    decrypt_tsc_inplace(buf);
-    out_text.assign(reinterpret_cast<const char*>(buf.data()), buf.size());
-    return true;
+bool read_and_decrypt(const std::filesystem::path& path,
+                      std::string& out_text) {
+  std::ifstream file(path, std::ios::binary | std::ios::ate);
+  if (!file) {
+    return false;
+  }
+  const std::streamsize size_s = file.tellg();
+  if (size_s < 0) {
+    return false;
+  }
+  std::vector<std::uint8_t> buf(static_cast<std::size_t>(size_s));
+  file.seekg(0, std::ios::beg);
+  if (size_s > 0 && !file.read(reinterpret_cast<char*>(buf.data()), size_s)) {
+    return false;
+  }
+  decrypt_tsc_inplace(buf);
+  out_text.assign(reinterpret_cast<const char*>(buf.data()), buf.size());
+  return true;
 }
 
 void parse_tsc_events(TscScript& script) {
-    script.events.clear();
-    const std::string& text = script.text;
-    const std::size_t len = text.size();
+  script.events.clear();
+  const std::string& text = script.text;
+  const std::size_t len = text.size();
 
-    std::size_t i = 0;
-    while (i < len) {
-        if (text[i] == '#' && i + 5 <= len) {
-            const int ev_id = parse_tsc_number(std::string_view(text).substr(i + 1, 4));
-            const std::size_t ev_start = i;
-            std::size_t pos = i + 5;
-            while (pos < len && (text[pos] == '\r' || text[pos] == '\n')) {
-                ++pos;
-            }
-            const std::size_t body_start = pos;
-            while (pos < len) {
-                if (text[pos] == '#' && (pos == 0 || text[pos - 1] == '\n' || text[pos - 1] == '\r')) {
-                    break;
-                }
-                ++pos;
-            }
-
-            TscEvent ev;
-            ev.id = ev_id;
-            ev.offset = ev_start;
-            ev.body = text.substr(body_start, pos - body_start);
-
-            // Scan <XXX commands inside this event body.
-            std::size_t c = 0;
-            while (c + 4 <= ev.body.size()) {
-                if (ev.body[c] == '<') {
-                    const std::string_view op_sv = std::string_view(ev.body).substr(c + 1, 3);
-                    const auto info = find_tsc_opcode(op_sv);
-                    if (info) {
-                        TscCommand cmd;
-                        cmd.code = std::string(info->code);
-                        cmd.arg_count = info->arg_count;
-                        std::size_t arg_pos = c + 4;
-                        for (std::uint8_t a = 0; a < info->arg_count; ++a) {
-                            if (arg_pos + 4 <= ev.body.size()) {
-                                cmd.args[a] = parse_tsc_number(std::string_view(ev.body).substr(arg_pos, 4));
-                                arg_pos += 4;
-                            }
-                            if (a + 1 < info->arg_count && arg_pos < ev.body.size() && ev.body[arg_pos] == ':') {
-                                ++arg_pos;
-                            }
-                        }
-                        ev.commands.push_back(std::move(cmd));
-                        c = arg_pos;
-                        continue;
-                    }
-                }
-                ++c;
-            }
-
-            script.events.push_back(std::move(ev));
-            i = pos;
-            continue;
+  std::size_t i = 0;
+  while (i < len) {
+    if (text[i] == '#' && i + 5 <= len) {
+      const int ev_id =
+          parse_tsc_number(std::string_view(text).substr(i + 1, 4));
+      const std::size_t ev_start = i;
+      std::size_t pos = i + 5;
+      while (pos < len && (text[pos] == '\r' || text[pos] == '\n')) {
+        ++pos;
+      }
+      const std::size_t body_start = pos;
+      while (pos < len) {
+        if (text[pos] == '#' &&
+            (pos == 0 || text[pos - 1] == '\n' || text[pos - 1] == '\r')) {
+          break;
         }
-        ++i;
+        ++pos;
+      }
+
+      TscEvent ev;
+      ev.id = ev_id;
+      ev.offset = ev_start;
+      ev.body = text.substr(body_start, pos - body_start);
+
+      // Scan <XXX commands inside this event body.
+      std::size_t c = 0;
+      while (c + 4 <= ev.body.size()) {
+        if (ev.body[c] == '<') {
+          const std::string_view op_sv =
+              std::string_view(ev.body).substr(c + 1, 3);
+          const auto info = find_tsc_opcode(op_sv);
+          if (info) {
+            TscCommand cmd;
+            cmd.code = std::string(info->code);
+            cmd.arg_count = info->arg_count;
+            std::size_t arg_pos = c + 4;
+            for (std::uint8_t a = 0; a < info->arg_count; ++a) {
+              if (arg_pos + 4 <= ev.body.size()) {
+                cmd.args[a] = parse_tsc_number(
+                    std::string_view(ev.body).substr(arg_pos, 4));
+                arg_pos += 4;
+              }
+              if (a + 1 < info->arg_count && arg_pos < ev.body.size() &&
+                  ev.body[arg_pos] == ':') {
+                ++arg_pos;
+              }
+            }
+            ev.commands.push_back(std::move(cmd));
+            c = arg_pos;
+            continue;
+          }
+        }
+        ++c;
+      }
+
+      script.events.push_back(std::move(ev));
+      i = pos;
+      continue;
     }
+    ++i;
+  }
 }
 
-} // namespace
+}  // namespace
 
 const TscEvent* TscScript::find_event(int id) const noexcept {
-    for (const auto& ev : events) {
-        if (ev.id == id) {
-            return &ev;
-        }
+  for (const auto& ev : events) {
+    if (ev.id == id) {
+      return &ev;
     }
-    return nullptr;
+  }
+  return nullptr;
 }
 
 void decrypt_tsc_inplace(std::vector<std::uint8_t>& buf) noexcept {
-    if (buf.empty()) {
-        return;
+  if (buf.empty()) {
+    return;
+  }
+  const std::size_t mid = buf.size() / 2u;
+  const std::uint8_t raw_key = buf[mid];
+  const std::uint8_t key = (raw_key == 0) ? 7u : raw_key;
+  for (std::size_t i = 0; i < buf.size(); ++i) {
+    if (i != mid) {
+      buf[i] = static_cast<std::uint8_t>(buf[i] - key);
     }
-    const std::size_t mid = buf.size() / 2u;
-    const std::uint8_t raw_key = buf[mid];
-    const std::uint8_t key = (raw_key == 0) ? 7u : raw_key;
-    for (std::size_t i = 0; i < buf.size(); ++i) {
-        if (i != mid) {
-            buf[i] = static_cast<std::uint8_t>(buf[i] - key);
-        }
-    }
+  }
 }
 
 std::optional<TscOpcodeInfo> find_tsc_opcode(std::string_view code) noexcept {
-    for (const auto& op : kTscOpcodes) {
-        if (op.code == code) {
-            return op;
-        }
+  for (const auto& op : kTscOpcodes) {
+    if (op.code == code) {
+      return op;
     }
-    return std::nullopt;
+  }
+  return std::nullopt;
 }
 
 int parse_tsc_number(std::string_view four_chars) noexcept {
-    if (four_chars.size() < 4) {
-        return 0;
-    }
-    return (static_cast<int>(four_chars[0]) - '0') * 1000 +
-           (static_cast<int>(four_chars[1]) - '0') * 100 +
-           (static_cast<int>(four_chars[2]) - '0') * 10 +
-           (static_cast<int>(four_chars[3]) - '0');
+  if (four_chars.size() < 4) {
+    return 0;
+  }
+  return (static_cast<int>(four_chars[0]) - '0') * 1000 +
+         (static_cast<int>(four_chars[1]) - '0') * 100 +
+         (static_cast<int>(four_chars[2]) - '0') * 10 +
+         (static_cast<int>(four_chars[3]) - '0');
 }
 
 bool load_tsc_file(const std::filesystem::path& path, TscScript& out) {
-    out = TscScript{};
-    if (!read_and_decrypt(path, out.text)) {
-        return false;
-    }
-    parse_tsc_events(out);
-    return true;
+  out = TscScript{};
+  if (!read_and_decrypt(path, out.text)) {
+    return false;
+  }
+  parse_tsc_events(out);
+  return true;
 }
 
 bool load_stage_tsc(const std::filesystem::path& data_dir,
                     const std::filesystem::path& stage_tsc_relpath,
                     TscScript& out) {
-    out = TscScript{};
-    std::string head_text;
-    std::string stage_text;
-    if (!read_and_decrypt(data_dir / "Head.tsc", head_text)) {
-        return false;
-    }
-    if (!read_and_decrypt(data_dir / stage_tsc_relpath, stage_text)) {
-        return false;
-    }
-    out.text = head_text + stage_text;
-    parse_tsc_events(out);
-    return true;
+  out = TscScript{};
+  std::string head_text;
+  std::string stage_text;
+  if (!read_and_decrypt(data_dir / "Head.tsc", head_text)) {
+    return false;
+  }
+  if (!read_and_decrypt(data_dir / stage_tsc_relpath, stage_text)) {
+    return false;
+  }
+  out.text = head_text + stage_text;
+  parse_tsc_events(out);
+  return true;
 }
 
-} // namespace cs::formats
+}  // namespace cs::formats
