@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
+#include <optional>
 #include <string>
 #include <string_view>
 
@@ -64,10 +65,10 @@ struct ConfigData {
 };
 
 /// Returns default configuration matching DefaultConfigData (0x40AE30).
-[[nodiscard]] ConfigData default_config_data();
+[[nodiscard]] ConfigData default_config_data() noexcept;
 
 /// Reads and validates a 148-byte Config.dat matching LoadConfigData (0x40AD60).
-bool load_config_data(const std::filesystem::path& config_path,
-                      ConfigData& out);
+[[nodiscard]] std::optional<ConfigData> load_config_data(
+    const std::filesystem::path& config_path);
 
 }  // namespace cs::core

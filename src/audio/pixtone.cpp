@@ -30,38 +30,6 @@ int wrap_u8_index(double v) noexcept {
   return r;
 }
 
-constexpr std::array<PixToneTableEntry, 87> kPixToneEntries = {{
-    {0x48F940, 2, 0x20}, {0x48FA20, 2, 0x21}, {0x48FB00, 2, 0x22},
-    {0x48FBE0, 1, 0x0F}, {0x48FC50, 1, 0x18}, {0x48FCC0, 1, 0x17},
-    {0x48FD30, 2, 0x32}, {0x48FE10, 2, 0x33}, {0x4907B0, 1, 0x01},
-    {0x4909E0, 1, 0x02}, {0x4911C0, 1, 0x1D}, {0x4913F0, 1, 0x2B},
-    {0x491460, 3, 0x2C}, {0x4915B0, 1, 0x2D}, {0x491620, 1, 0x2E},
-    {0x491700, 1, 0x2F}, {0x490EB0, 3, 0x23}, {0x491000, 3, 0x27},
-    {0x48FEF0, 2, 0x34}, {0x490580, 2, 0x35}, {0x48FFD0, 2, 0x46},
-    {0x4900B0, 2, 0x47}, {0x490190, 2, 0x48}, {0x490660, 1, 0x05},
-    {0x490740, 1, 0x0B}, {0x490890, 1, 0x04}, {0x490D60, 2, 0x19},
-    {0x490E40, 1, 0x1B}, {0x4910E0, 2, 0x1C}, {0x490A50, 1, 0x0E},
-    {0x490350, 2, 0x10}, {0x490430, 3, 0x11}, {0x490820, 1, 0x12},
-    {0x490900, 2, 0x14}, {0x4906D0, 1, 0x16}, {0x490B30, 2, 0x1A},
-    {0x490C10, 1, 0x15}, {0x490C80, 2, 0x0C}, {0x491230, 2, 0x26},
-    {0x491310, 1, 0x1F}, {0x491380, 1, 0x2A}, {0x491770, 1, 0x30},
-    {0x4917E0, 2, 0x31}, {0x4918C0, 1, 100},  {0x491930, 3, 0x65},
-    {0x491A80, 2, 0x36}, {0x491B60, 2, 0x66}, {0x491C40, 2, 0x67},
-    {0x491CB0, 1, 0x68}, {0x491D20, 1, 0x69}, {0x491D90, 2, 0x6A},
-    {0x491E70, 1, 0x6B}, {0x491EE0, 1, 0x1E}, {0x491F50, 1, 0x6C},
-    {0x491FC0, 1, 0x6D}, {0x492030, 1, 0x6E}, {0x4920A0, 1, 0x6F},
-    {0x492110, 1, 0x70}, {0x492180, 1, 0x71}, {0x4921F0, 2, 0x72},
-    {0x4922D0, 2, 0x96}, {0x4923B0, 2, 0x97}, {0x492490, 1, 0x98},
-    {0x492500, 1, 0x99}, {0x492570, 2, 0x9A}, {0x4929D0, 2, 0x9B},
-    {0x492650, 2, 0x38}, {0x492730, 2, 0x28}, {0x492730, 2, 0x29},
-    {0x492810, 2, 0x25}, {0x4928F0, 2, 0x39}, {0x492AB0, 3, 0x73},
-    {0x492C00, 1, 0x68}, {0x492C70, 3, 0x74}, {0x492DC0, 2, 0x3A},
-    {0x492EA0, 2, 0x37}, {0x492F80, 2, 0x75}, {0x493060, 1, 0x3B},
-    {0x4930D0, 1, 0x3C}, {0x493140, 1, 0x3D}, {0x4931B0, 2, 0x3E},
-    {0x493290, 2, 0x3F}, {0x493370, 2, 0x40}, {0x493450, 1, 0x41},
-    {0x4934C0, 1, 0x03}, {0x493530, 1, 0x06}, {0x4935A0, 1, 0x07},
-}};
-
 std::vector<std::uint8_t> synthesize_layer(
     const PixToneParameter& p,
     const std::array<std::array<std::int8_t, 256>, 6>& tables) {
@@ -173,8 +141,8 @@ std::vector<std::uint8_t> synthesize_layer(
 
 }  // namespace
 
-void build_pixtone_wave_tables(
-    std::array<std::array<std::int8_t, 256>, 6>& tables) {
+std::array<std::array<std::int8_t, 256>, 6> build_pixtone_wave_tables() {
+  std::array<std::array<std::int8_t, 256>, 6> tables{};
   // 0: Sine
   for (int i = 0; i < 256; ++i) {
     tables[0][static_cast<std::size_t>(i)] =
@@ -226,13 +194,15 @@ void build_pixtone_wave_tables(
     tables[5][static_cast<std::size_t>(i)] =
         static_cast<std::int8_t>(static_cast<std::int8_t>(r) / 2);
   }
+  return tables;
 }
 
-bool decode_pixtone_parameter(std::span<const std::uint8_t> bytes,
-                              PixToneParameter& out) {
+std::optional<PixToneParameter> decode_pixtone_parameter(
+    std::span<const std::uint8_t> bytes) {
   if (bytes.size() < kPixToneParamBytes) {
-    return false;
+    return std::nullopt;
   }
+  PixToneParameter out;
   const std::uint8_t* p = bytes.data();
   out.use = read_i32_le(p + 0x00);
   out.size = read_i32_le(p + 0x04);
@@ -255,7 +225,7 @@ bool decode_pixtone_parameter(std::span<const std::uint8_t> bytes,
   out.point_by = read_i32_le(p + 0x60);
   out.point_cx = read_i32_le(p + 0x64);
   out.point_cy = read_i32_le(p + 0x68);
-  return true;
+  return out;
 }
 
 std::vector<std::uint8_t> synthesize_pixtone(
@@ -273,8 +243,7 @@ std::vector<std::uint8_t> synthesize_pixtone(
     return {};
   }
 
-  std::array<std::array<std::int8_t, 256>, 6> tables{};
-  build_pixtone_wave_tables(tables);
+  const auto tables = build_pixtone_wave_tables();
 
   std::vector<std::uint8_t> mixed(static_cast<std::size_t>(max_size), 0x80);
   for (const auto& layer : layers) {
@@ -296,39 +265,23 @@ std::vector<std::uint8_t> synthesize_pixtone(
   return mixed;
 }
 
-std::span<const PixToneTableEntry> pixtone_sfx_table() {
-  return kPixToneEntries;
-}
-
-bool load_all_pixtone_from_exe(
-    const formats::PeResourceArchive& pe,
-    std::unordered_map<int, std::vector<std::uint8_t>>& out_pcm) {
-  out_pcm.clear();
-  for (const auto& entry : kPixToneEntries) {
-    const std::size_t total_bytes =
-        static_cast<std::size_t>(entry.layer_count) * kPixToneParamBytes;
-    const auto raw = pe.read_virtual_range(
-        entry.va, static_cast<std::uint32_t>(total_bytes));
-    if (raw.size() < total_bytes) {
-      return false;
+std::unordered_map<int, std::vector<std::uint8_t>>
+synthesize_all_builtin_pixtone() {
+  std::unordered_map<int, std::vector<std::uint8_t>> out_pcm;
+  const auto layers = builtin_pixtone_layers();
+  const auto defs = builtin_pixtone_defs();
+  for (const auto& def : defs) {
+    if (def.layer_offset + def.layer_count > layers.size()) {
+      return {};
     }
-    std::vector<PixToneParameter> layers(
-        static_cast<std::size_t>(entry.layer_count));
-    for (int i = 0; i < entry.layer_count; ++i) {
-      const std::size_t off = static_cast<std::size_t>(i) * kPixToneParamBytes;
-      if (!decode_pixtone_parameter(std::span<const std::uint8_t>(raw).subspan(
-                                        off, kPixToneParamBytes),
-                                    layers[static_cast<std::size_t>(i)])) {
-        return false;
-      }
-    }
-    auto pcm = synthesize_pixtone(layers);
+    auto pcm =
+        synthesize_pixtone(layers.subspan(def.layer_offset, def.layer_count));
     if (pcm.empty()) {
-      return false;
+      return {};
     }
-    out_pcm[entry.sfx_id] = std::move(pcm);
+    out_pcm[def.sfx_id] = std::move(pcm);
   }
-  return true;
+  return out_pcm;
 }
 
 }  // namespace cs::audio

@@ -38,9 +38,9 @@ std::int32_t read_i32_le(const std::uint8_t* src) noexcept {
 
 }  // namespace
 
-bool serialize_profile(const ProfileData& data,
-                       std::array<std::uint8_t, kProfileSize>& out) {
-  out.fill(0);
+std::array<std::uint8_t, kProfileSize> serialize_profile(
+    const ProfileData& data) noexcept {
+  std::array<std::uint8_t, kProfileSize> out{};
   std::memcpy(out.data() + 0x000, kProfileMagic.data(), kProfileMagic.size());
   write_i32_le(out.data() + 0x008, data.stage);
   write_i32_le(out.data() + 0x00C, data.music);
@@ -81,24 +81,24 @@ bool serialize_profile(const ProfileData& data,
   std::memcpy(out.data() + 0x218, kProfileFlagMagic.data(),
               kProfileFlagMagic.size());
   std::copy(data.flags.begin(), data.flags.end(), out.begin() + 0x21C);
-  return true;
+  return out;
 }
 
-bool deserialize_profile(std::span<const std::uint8_t> bytes,
-                         ProfileData& out) {
+std::optional<ProfileData> deserialize_profile(
+    std::span<const std::uint8_t> bytes) {
   if (bytes.size() < kProfileSize) {
-    return false;
+    return std::nullopt;
   }
   if (std::memcmp(bytes.data(), kProfileMagic.data(), kProfileMagic.size()) !=
       0) {
-    return false;
+    return std::nullopt;
   }
   if (std::memcmp(bytes.data() + 0x218, kProfileFlagMagic.data(),
                   kProfileFlagMagic.size()) != 0) {
-    return false;
+    return std::nullopt;
   }
 
-  out = ProfileData{};
+  ProfileData out;
   out.stage = read_i32_le(bytes.data() + 0x008);
   out.music = read_i32_le(bytes.data() + 0x00C);
   out.x = read_i32_le(bytes.data() + 0x010);
@@ -136,7 +136,7 @@ bool deserialize_profile(std::span<const std::uint8_t> bytes,
   std::copy_n(bytes.begin() + 0x198, kProfilePermitMappingBytes,
               out.permit_mapping.begin());
   std::copy_n(bytes.begin() + 0x21C, kProfileFlagBytes, out.flags.begin());
-  return true;
+  return out;
 }
 
 bool save_profile(const std::filesystem::path& path, const ProfileData& data) {
@@ -150,10 +150,7 @@ bool save_profile(const std::filesystem::path& path, const ProfileData& data) {
       return false;
     }
   }
-  std::array<std::uint8_t, kProfileSize> buf{};
-  if (!serialize_profile(data, buf)) {
-    return false;
-  }
+  const auto buf = serialize_profile(data);
   std::ofstream out(path, std::ios::binary | std::ios::trunc);
   if (!out) {
     return false;
@@ -163,18 +160,18 @@ bool save_profile(const std::filesystem::path& path, const ProfileData& data) {
   return out.good();
 }
 
-bool load_profile(const std::filesystem::path& path, ProfileData& out) {
+std::optional<ProfileData> load_profile(const std::filesystem::path& path) {
   std::ifstream in(path, std::ios::binary);
   if (!in) {
-    return false;
+    return std::nullopt;
   }
   std::array<std::uint8_t, kProfileSize> buf{};
   in.read(reinterpret_cast<char*>(buf.data()),
           static_cast<std::streamsize>(buf.size()));
   if (in.gcount() != static_cast<std::streamsize>(kProfileSize)) {
-    return false;
+    return std::nullopt;
   }
-  return deserialize_profile(buf, out);
+  return deserialize_profile(buf);
 }
 
 bool profile_exists(const std::filesystem::path& path) {

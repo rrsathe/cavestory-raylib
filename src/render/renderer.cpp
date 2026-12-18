@@ -1,6 +1,7 @@
 #include "render/renderer.hpp"
 
 #include "core/game_mode.hpp"
+#include "render/raylib_raii.hpp"
 #include "render/stage_scene.hpp"
 
 #include <raylib.h>
@@ -10,9 +11,14 @@
 
 namespace cs::render {
 
+std::string_view raylib_version() noexcept {
+  return RAYLIB_VERSION;
+}
+
 struct Renderer::Impl {
   PresenterConfig config{};
-  RenderTexture2D target{};
+  ScopedWindow window;
+  ScopedRenderTexture2D target;
   bool initialized = false;
 };
 
@@ -32,6 +38,7 @@ bool Renderer::init(const PresenterConfig& config) {
   InitWindow(config.internal_width * config.window_scale,
              config.internal_height * config.window_scale,
              config.title.c_str());
+  impl_->window = ScopedWindow{true};
   // Let Cave Story's Escape menu (Call_Escape 0x40DD70) own ESC instead of raylib's exit key.
   SetExitKey(KEY_NULL);
 
@@ -39,9 +46,13 @@ bool Renderer::init(const PresenterConfig& config) {
     ToggleFullscreen();
   }
 
-  impl_->target =
-      LoadRenderTexture(config.internal_width, config.internal_height);
-  SetTextureFilter(impl_->target.texture, TEXTURE_FILTER_POINT);
+  impl_->target.reset(
+      LoadRenderTexture(config.internal_width, config.internal_height));
+  if (!impl_->target.valid()) {
+    impl_->window.reset();
+    return false;
+  }
+  SetTextureFilter(impl_->target.get().texture, TEXTURE_FILTER_POINT);
   impl_->initialized = true;
   return true;
 }
@@ -50,13 +61,13 @@ void Renderer::shutdown() {
   if (!impl_ || !impl_->initialized) {
     return;
   }
-  UnloadRenderTexture(impl_->target);
-  CloseWindow();
+  impl_->target.reset();
+  impl_->window.reset();
   impl_->initialized = false;
 }
 
 void Renderer::begin_frame() {
-  BeginTextureMode(impl_->target);
+  BeginTextureMode(impl_->target.get());
   ClearBackground(BLACK);
 }
 
@@ -79,8 +90,8 @@ void Renderer::end_frame() {
 
   BeginDrawing();
   ClearBackground(BLACK);
-  DrawTexturePro(impl_->target.texture, src, dst, Vector2{0.0f, 0.0f}, 0.0f,
-                 WHITE);
+  DrawTexturePro(impl_->target.get().texture, src, dst, Vector2{0.0f, 0.0f},
+                 0.0f, WHITE);
   EndDrawing();
 }
 

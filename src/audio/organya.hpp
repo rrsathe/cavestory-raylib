@@ -1,10 +1,10 @@
 #pragma once
 
-#include "formats/pe_resources.hpp"
-
 #include <array>
 #include <cstdint>
+#include <filesystem>
 #include <mutex>
+#include <optional>
 #include <span>
 #include <string_view>
 #include <unordered_map>
@@ -41,22 +41,23 @@ struct OrgSong {
 };
 
 /// Returns the 42-entry gMusicTable from Doukutsu.exe (0x4981E8).
-std::span<const std::string_view> organya_music_table();
+[[nodiscard]] std::span<const std::string_view> organya_music_table();
 
 /// Parses an Org-01 or Org-02 binary resource into OrgSong.
-bool parse_org_data(std::span<const std::uint8_t> bytes, OrgSong& out);
+[[nodiscard]] std::optional<OrgSong> parse_org_data(
+    std::span<const std::uint8_t> bytes);
 
 class OrganyaSynth {
  public:
   bool init(
-      const formats::PeResourceArchive& pe,
+      const std::filesystem::path& audio_dir,
       const std::unordered_map<int, std::vector<std::uint8_t>>& pixtone_sfx);
 
   bool load_track(int music_id);
   void set_fadeout();
   void recall_previous();
 
-  void render_pcm(std::int16_t* interleaved_stereo, std::size_t frame_count,
+  void render_pcm(std::span<std::int16_t> interleaved_stereo,
                   int sample_rate = kOrganyaSampleRate);
 
   [[nodiscard]] int current_music_id() const noexcept {
@@ -93,7 +94,7 @@ class OrganyaSynth {
   void step_org_tick_locked();
   bool load_song_by_id_locked(int music_id, int start_tick);
 
-  const formats::PeResourceArchive* pe_ = nullptr;
+  std::filesystem::path org_dir_;
   std::array<std::int8_t, 25600> wave100_{};  // 100 x 256 signed 8-bit waves
   std::array<std::vector<std::uint8_t>, 6> drums_{};
 

@@ -26,14 +26,6 @@ std::int32_t read_i32(const std::uint8_t* p) noexcept {
   return static_cast<std::int32_t>(read_u32(p));
 }
 
-std::string read_cstr(const std::uint8_t* p, std::size_t max_len) {
-  const void* nul = std::memchr(p, '\0', max_len);
-  const std::size_t len =
-      nul ? static_cast<std::size_t>(static_cast<const std::uint8_t*>(nul) - p)
-          : max_len;
-  return std::string(reinterpret_cast<const char*>(p), len);
-}
-
 bool read_all_bytes(const std::filesystem::path& path,
                     std::vector<std::uint8_t>& out) {
   std::ifstream file(path, std::ios::binary | std::ios::ate);
@@ -71,14 +63,14 @@ std::uint8_t PxaAttributes::attribute_at(const PxmMap& map, int x,
   return attrs[tile_id];
 }
 
-bool load_pxm(const std::filesystem::path& path, PxmMap& out) {
-  out = PxmMap{};
+std::optional<PxmMap> load_pxm(const std::filesystem::path& path) {
+  PxmMap out;
   std::vector<std::uint8_t> buf;
   if (!read_all_bytes(path, buf) || buf.size() < 8) {
-    return false;
+    return std::nullopt;
   }
   if (buf[0] != 'P' || buf[1] != 'X' || buf[2] != 'M') {
-    return false;
+    return std::nullopt;
   }
   out.version = buf[3];
   out.width = read_u16(buf.data() + 4);
@@ -86,35 +78,35 @@ bool load_pxm(const std::filesystem::path& path, PxmMap& out) {
   const std::size_t expected =
       8u + static_cast<std::size_t>(out.width) * out.height;
   if (buf.size() < expected) {
-    return false;
+    return std::nullopt;
   }
   out.tiles.assign(buf.begin() + 8,
                    buf.begin() + static_cast<std::ptrdiff_t>(expected));
-  return true;
+  return out;
 }
 
-bool load_pxa(const std::filesystem::path& path, PxaAttributes& out) {
-  out = PxaAttributes{};
+std::optional<PxaAttributes> load_pxa(const std::filesystem::path& path) {
+  PxaAttributes out;
   std::vector<std::uint8_t> buf;
   if (!read_all_bytes(path, buf) || buf.size() < 256) {
-    return false;
+    return std::nullopt;
   }
   std::memcpy(out.attrs.data(), buf.data(), 256);
-  return true;
+  return out;
 }
 
-bool load_pxe(const std::filesystem::path& path, PxeFile& out) {
-  out = PxeFile{};
+std::optional<PxeFile> load_pxe(const std::filesystem::path& path) {
+  PxeFile out;
   std::vector<std::uint8_t> buf;
   if (!read_all_bytes(path, buf) || buf.size() < 8) {
-    return false;
+    return std::nullopt;
   }
   if (buf[0] != 'P' || buf[1] != 'X' || buf[2] != 'E') {
-    return false;
+    return std::nullopt;
   }
   const std::uint32_t count = read_u32(buf.data() + 4);
   if (buf.size() < 8u + static_cast<std::size_t>(count) * 12u) {
-    return false;
+    return std::nullopt;
   }
   out.entities.reserve(count);
   for (std::uint32_t i = 0; i < count; ++i) {
@@ -128,14 +120,14 @@ bool load_pxe(const std::filesystem::path& path, PxeFile& out) {
     ent.bits = read_u16(p + 10);
     out.entities.push_back(ent);
   }
-  return true;
+  return out;
 }
 
-bool load_npc_table(const std::filesystem::path& path, NpcTable& out) {
-  out = NpcTable{};
+std::optional<NpcTable> load_npc_table(const std::filesystem::path& path) {
+  NpcTable out;
   std::vector<std::uint8_t> buf;
   if (!read_all_bytes(path, buf) || buf.empty() || (buf.size() % 24u) != 0) {
-    return false;
+    return std::nullopt;
   }
 
   // Verified column-major disk layout from LoadNpcTable (0x472400).
@@ -190,35 +182,7 @@ bool load_npc_table(const std::filesystem::path& path, NpcTable& out) {
     out.entries[i].view.bottom = buf[off + i * 4u + 3u];
   }
 
-  return true;
-}
-
-bool load_stage_table_from_exe(const PeResourceArchive& pe,
-                               std::vector<StageTableEntry>& out) {
-  out.clear();
-  const auto raw = pe.read_virtual_range(
-      kStageTableVa,
-      static_cast<std::uint32_t>(kStageTableCount * kStageTableEntrySize));
-  if (raw.size() != kStageTableCount * kStageTableEntrySize) {
-    return false;
-  }
-
-  out.reserve(kStageTableCount);
-  for (std::size_t i = 0; i < kStageTableCount; ++i) {
-    const std::uint8_t* p = raw.data() + i * kStageTableEntrySize;
-    StageTableEntry e;
-    e.parts = read_cstr(p + 0x00, 32);
-    e.map = read_cstr(p + 0x20, 32);
-    e.bk_type = read_i32(p + 0x40);
-    e.back = read_cstr(p + 0x44, 32);
-    e.npc = read_cstr(p + 0x64, 32);
-    e.boss = read_cstr(p + 0x84, 32);
-    e.boss_no = static_cast<std::int8_t>(p[0xA4]);
-    e.name = read_cstr(p + 0xA5, 35);
-    out.push_back(std::move(e));
-  }
-
-  return true;
+  return out;
 }
 
 }  // namespace cs::formats

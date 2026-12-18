@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <optional>
 #include <vector>
 
 namespace cs::formats {
@@ -17,7 +18,8 @@ struct PbmImage {
 
 /// Loads a Cave Story .pbm file (uncompressed Windows BMP + trailing "(C)Pixel" footer).
 /// Verified against IsEnableBitmap (0x4112E0) and MakeSurface_File (0x40BAC0).
-bool load_pbm(const std::filesystem::path& path, PbmImage& out,
-              bool apply_colorkey = true, bool require_footer = true);
+[[nodiscard]] std::optional<PbmImage> load_pbm(
+    const std::filesystem::path& path, bool apply_colorkey = true,
+    bool require_footer = true);
 
 }  // namespace cs::formats

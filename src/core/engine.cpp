@@ -6,19 +6,18 @@
 #include "core/config.hpp"
 #include "core/game_mode.hpp"
 #include "core/input.hpp"
+#include "core/paths.hpp"
 #include "core/timing.hpp"
 #include "formats/assets.hpp"
 #include "formats/pbm.hpp"
-#include "formats/pe_resources.hpp"
 #include "formats/profile.hpp"
 #include "formats/stage_data.hpp"
 #include "formats/tsc.hpp"
+#include "render/input_raylib.hpp"
 #include "render/renderer.hpp"
 #include "render/stage_scene.hpp"
 #include "sim/map_collision.hpp"
 #include "sim/world.hpp"
-
-#include <raylib.h>
 
 #include <algorithm>
 #include <cmath>
@@ -40,13 +39,19 @@ bool run_phase1_smoke(const formats::DataRootReport& report,
     return false;
   }
 
-  if (!loaded_cfg || cfg.proof != kConfigProof ||
-      cfg.font_name != "Courier New" ||
-      cfg.display_mode != DisplayMode::Fullscreen16 || !cfg.use_joystick ||
-      cfg.joystick_button !=
-          std::array<std::int32_t, 8>{2, 1, 5, 6, 3, 4, 6, 3}) {
-    std::cerr << "[FAIL] Config.dat check failed for " << config_path << '\n';
-    return false;
+  if (loaded_cfg) {
+    if (cfg.proof != kConfigProof) {
+      std::cerr << "[FAIL] Config.dat proof mismatch for " << config_path
+                << '\n';
+      return false;
+    }
+  } else {
+    if (cfg.display_mode != DisplayMode::Fullscreen16 || !cfg.use_joystick ||
+        cfg.joystick_button !=
+            std::array<std::int32_t, 8>{2, 1, 5, 6, 3, 4, 6, 3}) {
+      std::cerr << "[FAIL] default_config_data() mismatch\n";
+      return false;
+    }
   }
 
   if (bindings.jump != KeyMask::kZ || bindings.shot != KeyMask::kX ||
@@ -134,24 +139,44 @@ bool run_phase1_smoke(const formats::DataRootReport& report,
 }
 
 bool run_phase2_smoke(const std::filesystem::path& data_dir,
-                      const formats::PeResourceArchive& pe,
+                      const std::filesystem::path& audio_dir,
                       const std::vector<formats::StageTableEntry>& stage_table,
                       const formats::NpcTable& npc_table) {
-  const auto orgs = pe.list_by_type("ORG");
-  const auto waves = pe.list_by_type("WAVE");
-  const auto access_org = pe.find("ORG", "ACCESS");
-  const auto wave100 = pe.find("WAVE", "WAVE100");
-  if (orgs.size() != 42 || waves.size() != 1 || !access_org || !wave100 ||
-      wave100->size != 25600) {
-    std::cerr << "[FAIL] PE ORG/WAVE resource inventory mismatch\n";
+  std::error_code ec;
+  const auto wave_path = audio_dir / "wave100.bin";
+  if (!std::filesystem::is_regular_file(wave_path, ec) ||
+      std::filesystem::file_size(wave_path, ec) != 25600) {
+    std::cerr << "[FAIL] Missing/invalid wave100.bin at " << wave_path << '\n';
     return false;
   }
-  const auto access_bytes = pe.read_payload(*access_org);
-  if (access_bytes.size() != 1138 ||
-      std::string_view(reinterpret_cast<const char*>(access_bytes.data()), 6) !=
-          "Org-02") {
-    std::cerr << "[FAIL] ORG[ACCESS] magic/size mismatch\n";
+
+  std::size_t org_count = 0;
+  for (const auto name : audio::organya_music_table()) {
+    if (std::filesystem::is_regular_file(
+            audio_dir / "org" / (std::string(name) + ".org"), ec)) {
+      ++org_count;
+    }
+  }
+  if (org_count != audio::kMusicTableCount) {
+    std::cerr << "[FAIL] Expected 42 .org files in " << (audio_dir / "org")
+              << ", found " << org_count << '\n';
     return false;
+  }
+
+  {
+    std::ifstream access_f(audio_dir / "org" / "ACCESS.org",
+                           std::ios::binary | std::ios::ate);
+    if (!access_f || access_f.tellg() != 1138) {
+      std::cerr << "[FAIL] ACCESS.org size mismatch\n";
+      return false;
+    }
+    std::array<char, 6> magic{};
+    access_f.seekg(0);
+    access_f.read(magic.data(), 6);
+    if (std::string_view(magic.data(), 6) != "Org-02") {
+      std::cerr << "[FAIL] ACCESS.org magic mismatch\n";
+      return false;
+    }
   }
 
   if (stage_table.size() != formats::kStageTableCount) {
@@ -166,19 +191,18 @@ bool run_phase2_smoke(const std::filesystem::path& data_dir,
     return false;
   }
 
-  formats::PbmImage prt_cave, mychar, bk0, npc_sym;
-  if (!formats::load_pbm(data_dir / "Stage" / "PrtCave.pbm", prt_cave) ||
-      prt_cave.width != 256 || prt_cave.height != 80 ||
-      prt_cave.bits_per_pixel != 4 || !prt_cave.has_pixel_footer) {
+  const auto prt_cave = formats::load_pbm(data_dir / "Stage" / "PrtCave.pbm");
+  const auto mychar = formats::load_pbm(data_dir / "MyChar.pbm");
+  const auto bk0 = formats::load_pbm(data_dir / "bk0.pbm");
+  const auto npc_sym = formats::load_pbm(data_dir / "Npc" / "NpcSym.pbm");
+  if (!prt_cave || prt_cave->width != 256 || prt_cave->height != 80 ||
+      prt_cave->bits_per_pixel != 4 || !prt_cave->has_pixel_footer) {
     std::cerr << "[FAIL] PrtCave.pbm parse failed\n";
     return false;
   }
-  if (!formats::load_pbm(data_dir / "MyChar.pbm", mychar) ||
-      mychar.width != 200 || mychar.height != 64 ||
-      !formats::load_pbm(data_dir / "bk0.pbm", bk0) || bk0.width != 64 ||
-      bk0.height != 64 || bk0.bits_per_pixel != 1 ||
-      !formats::load_pbm(data_dir / "Npc" / "NpcSym.pbm", npc_sym) ||
-      npc_sym.width != 320 || npc_sym.height != 240) {
+  if (!mychar || mychar->width != 200 || mychar->height != 64 || !bk0 ||
+      bk0->width != 64 || bk0->height != 64 || bk0->bits_per_pixel != 1 ||
+      !npc_sym || npc_sym->width != 320 || npc_sym->height != 240) {
     std::cerr << "[FAIL] MyChar/bk0/NpcSym PBM parse failed\n";
     return false;
   }
@@ -190,28 +214,24 @@ bool run_phase2_smoke(const std::filesystem::path& data_dir,
     return false;
   }
 
-  formats::PxmMap pxm;
-  formats::PxaAttributes pxa;
-  formats::PxeFile pxe;
-  formats::TscScript tsc;
-  if (!formats::load_pxm(data_dir / "Stage" / "Start.pxm", pxm) ||
-      pxm.width != 21 || pxm.height != 16 ||
-      !formats::load_pxa(data_dir / "Stage" / "Cave.pxa", pxa) ||
-      pxa.attribute_at(pxm, -1, 0) != 0 ||
-      !formats::load_pxe(data_dir / "Stage" / "Start.pxe", pxe) ||
-      pxe.entities.size() != 7 ||
-      !formats::load_stage_tsc(
-          data_dir, std::filesystem::path("Stage") / "Start.tsc", tsc)) {
+  const auto pxm = formats::load_pxm(data_dir / "Stage" / "Start.pxm");
+  const auto pxa = formats::load_pxa(data_dir / "Stage" / "Cave.pxa");
+  const auto pxe = formats::load_pxe(data_dir / "Stage" / "Start.pxe");
+  const auto tsc = formats::load_stage_tsc(
+      data_dir, std::filesystem::path("Stage") / "Start.tsc");
+  if (!pxm || pxm->width != 21 || pxm->height != 16 || !pxa ||
+      pxa->attribute_at(*pxm, -1, 0) != 0 || !pxe ||
+      pxe->entities.size() != 7 || !tsc) {
     std::cerr << "[FAIL] Stage 13 PXM/PXA/PXE/TSC load failed\n";
     return false;
   }
 
-  std::cout << "phase2_smoke: ORG=" << orgs.size() << " WAVE=" << waves.size()
+  std::cout << "phase2_smoke: ORG=" << org_count << " WAVE=1"
             << " stages=" << stage_table.size()
             << " npc_types=" << npc_table.entries.size() << " stage13='"
-            << st13.name << "' (" << pxm.width << "x" << pxm.height
-            << ", pxe=" << pxe.entities.size()
-            << ", tsc_events=" << tsc.events.size() << ")\n";
+            << st13.name << "' (" << pxm->width << "x" << pxm->height
+            << ", pxe=" << pxe->entities.size()
+            << ", tsc_events=" << tsc->events.size() << ")\n";
   return true;
 }
 
@@ -346,7 +366,7 @@ bool run_phase3_smoke(const std::filesystem::path& data_dir,
 }
 
 bool run_phase4_smoke(const std::filesystem::path& data_dir,
-                      const formats::PeResourceArchive& pe,
+                      const std::filesystem::path& audio_dir,
                       const std::vector<formats::StageTableEntry>& stage_table,
                       const formats::NpcTable& npc_table,
                       const ActionBindings& bindings) {
@@ -431,7 +451,7 @@ bool run_phase4_smoke(const std::filesystem::path& data_dir,
 
   // 2. PixTone + Organya headless PCM synthesis check
   audio::AudioEngine audio_cpu;
-  if (!audio_cpu.load_assets(pe)) {
+  if (!audio_cpu.load_assets(audio_dir)) {
     std::cerr << "[FAIL] AudioEngine::load_assets failed\n";
     return false;
   }
@@ -452,8 +472,7 @@ bool run_phase4_smoke(const std::filesystem::path& data_dir,
 
   audio_cpu.change_music(21);  // ACCESS
   std::vector<std::int16_t> pcm(audio::kOrganyaSampleRate * 2, 0);
-  audio_cpu.organya().render_pcm(pcm.data(), audio::kOrganyaSampleRate,
-                                 audio::kOrganyaSampleRate);
+  audio_cpu.organya().render_pcm(pcm, audio::kOrganyaSampleRate);
   int peak = 0;
   for (std::int16_t s : pcm) {
     peak = std::max(peak, std::abs(static_cast<int>(s)));
@@ -466,8 +485,7 @@ bool run_phase4_smoke(const std::filesystem::path& data_dir,
 
   audio_cpu.fade_music();
   for (int sec = 0; sec < 10; ++sec) {
-    audio_cpu.organya().render_pcm(pcm.data(), audio::kOrganyaSampleRate,
-                                   audio::kOrganyaSampleRate);
+    audio_cpu.organya().render_pcm(pcm, audio::kOrganyaSampleRate);
   }
   if (audio_cpu.organya().master_volume() != 0) {
     std::cerr << "[FAIL] Organya fadeout did not reach 0 volume\n";
@@ -533,40 +551,31 @@ bool run_phase4_smoke(const std::filesystem::path& data_dir,
 }  // namespace
 
 int run(const EngineOptions& options) {
-  const auto report = formats::probe_data_root(options.data_dir);
-  const std::filesystem::path game_root = options.data_dir.parent_path();
-  const std::filesystem::path config_path = options.config_path.empty()
-                                                ? (game_root / "Config.dat")
-                                                : options.config_path;
-  const std::filesystem::path exe_path = options.exe_path.empty()
-                                             ? (game_root / "Doukutsu.exe")
-                                             : options.exe_path;
+  const RuntimePaths paths =
+      resolve_runtime_paths(options.data_dir, options.audio_dir,
+                            options.config_path, options.save_dir);
+  const auto report = formats::probe_data_root(paths.data_dir);
 
-  ConfigData cfg;
-  const bool loaded_cfg = load_config_data(config_path, cfg);
-  if (!loaded_cfg) {
-    cfg = default_config_data();
-  }
+  auto loaded_cfg_opt = load_config_data(paths.config_path);
+  const bool loaded_cfg = loaded_cfg_opt.has_value();
+  const ConfigData cfg = loaded_cfg ? *loaded_cfg_opt : default_config_data();
 
   std::error_code ec;
   const bool weapon_swap_reverse =
-      std::filesystem::is_regular_file(game_root / "s_reverse", ec);
+      std::filesystem::is_regular_file(paths.exe_dir / "s_reverse", ec);
   const ActionBindings bindings =
       build_action_bindings(cfg, weapon_swap_reverse);
 
-  formats::PeResourceArchive pe;
-  std::vector<formats::StageTableEntry> stage_table;
-  formats::NpcTable npc_table;
-  const bool loaded_pe =
-      pe.load(exe_path) && formats::load_stage_table_from_exe(pe, stage_table);
-  const bool loaded_npc =
-      formats::load_npc_table(options.data_dir / "npc.tbl", npc_table);
+  auto stage_table = formats::builtin_stage_table();
+  auto npc_table_opt = formats::load_npc_table(paths.data_dir / "npc.tbl");
+  const bool loaded_npc = npc_table_opt.has_value();
 
-  std::cout << "raylib version: " << RAYLIB_VERSION << '\n';
+  std::cout << "raylib version: " << render::raylib_version() << '\n';
   std::cout << "data_dir: " << report.data_dir.string()
             << " (valid=" << (report.valid ? "true" : "false")
             << ", files=" << report.file_count << ")\n";
-  std::cout << "config: " << config_path.string()
+  std::cout << "audio_dir: " << paths.audio_dir.string() << '\n';
+  std::cout << "config: " << paths.config_path.string()
             << " (loaded=" << (loaded_cfg ? "true" : "false") << ", font='"
             << cfg.font_name << "'"
             << ", display_mode=" << static_cast<int>(cfg.display_mode)
@@ -574,40 +583,40 @@ int run(const EngineOptions& options) {
             << ", joystick=" << (cfg.use_joystick ? "on" : "off") << ")\n";
 
   if (options.headless_smoke) {
-    if (!run_phase1_smoke(report, config_path, cfg, loaded_cfg, bindings)) {
-      return 1;
-    }
-    if (!loaded_pe || !loaded_npc ||
-        !run_phase2_smoke(options.data_dir, pe, stage_table, npc_table)) {
-      return 1;
-    }
-    if (!run_phase3_smoke(options.data_dir, stage_table, npc_table, bindings)) {
-      return 1;
-    }
-    if (!run_phase4_smoke(options.data_dir, pe, stage_table, npc_table,
+    if (!run_phase1_smoke(report, paths.config_path, cfg, loaded_cfg,
                           bindings)) {
       return 1;
     }
-    TraceLog(LOG_INFO, "cavestory-raylib Phase 4 headless smoke passed");
+    if (!loaded_npc || !run_phase2_smoke(paths.data_dir, paths.audio_dir,
+                                         stage_table, *npc_table_opt)) {
+      return 1;
+    }
+    if (!run_phase3_smoke(paths.data_dir, stage_table, *npc_table_opt,
+                          bindings)) {
+      return 1;
+    }
+    if (!run_phase4_smoke(paths.data_dir, paths.audio_dir, stage_table,
+                          *npc_table_opt, bindings)) {
+      return 1;
+    }
+    std::cout << "INFO: cavestory-raylib standalone headless smoke passed\n";
     return 0;
   }
 
-  if (!report.valid || !loaded_pe || !loaded_npc || options.stage_id < 0 ||
+  if (!report.valid || !loaded_npc || options.stage_id < 0 ||
       static_cast<std::size_t>(options.stage_id) >= stage_table.size()) {
     std::cerr << "Error: failed to load Cave Story assets from "
-              << options.data_dir << '\n';
+              << paths.data_dir << '\n';
     return 1;
   }
 
-  const std::filesystem::path save_dir =
-      options.save_dir.empty() ? (std::filesystem::current_path() / "saves")
-                               : options.save_dir;
-  const std::filesystem::path save_profile_path = save_dir / "Profile.dat";
+  const std::filesystem::path save_profile_path =
+      paths.save_dir / "Profile.dat";
 
   sim::World world;
   world.set_save_path(save_profile_path);
-  if (!world.init(options.data_dir, std::move(stage_table),
-                  std::move(npc_table)) ||
+  if (!world.init(paths.data_dir, std::move(stage_table),
+                  std::move(*npc_table_opt)) ||
       !world.transfer_stage(options.stage_id, 90, 10, 8)) {
     std::cerr << "Error: failed to initialize World for stage "
               << options.stage_id << '\n';
@@ -616,7 +625,8 @@ int run(const EngineOptions& options) {
 
   render::PresenterConfig presenter_cfg;
   presenter_cfg.window_scale = cfg.magnification();
-  presenter_cfg.fullscreen = cfg.is_fullscreen() && !options.windowed_override;
+  presenter_cfg.fullscreen =
+      loaded_cfg && cfg.is_fullscreen() && !options.windowed_override;
 
   render::Renderer renderer;
   if (!renderer.init(presenter_cfg)) {
@@ -625,15 +635,15 @@ int run(const EngineOptions& options) {
   }
 
   render::StageScene scene;
-  if (!scene.init_persistent_textures(options.data_dir) ||
-      !scene.sync_stage_textures(options.data_dir, world)) {
+  if (!scene.init_persistent_textures(paths.data_dir) ||
+      !scene.sync_stage_textures(paths.data_dir, world)) {
     std::cerr << "Error: failed to load stage textures\n";
     renderer.shutdown();
     return 1;
   }
 
   audio::AudioEngine audio;
-  audio.load_assets(pe);
+  audio.load_assets(paths.audio_dir);
   audio.init_device();
 
   FixedStepClock clock;
@@ -666,7 +676,7 @@ int run(const EngineOptions& options) {
 
   while (!renderer.should_close() && gsm.mode() != GameMode::Quit) {
     clock.wait_for_next_tick();
-    input.poll_raylib(bindings, cfg.use_joystick);
+    input.held = render::poll_raylib_keys(bindings, cfg.use_joystick);
     input.update_triggers();
 
     gsm.set_title_default_cursor(
@@ -692,7 +702,7 @@ int run(const EngineOptions& options) {
 
     if (gsm.mode() == GameMode::Action && !gsm.is_escape_open()) {
       world.step(input.held, input.triggered, bindings);
-      scene.sync_stage_textures(options.data_dir, world);
+      scene.sync_stage_textures(paths.data_dir, world);
       for (const auto& cmd : world.take_audio_commands()) {
         switch (cmd.type) {
           case sim::AudioCommandType::ChangeMusic:

@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
+#include <optional>
 #include <span>
 #include <string_view>
 
@@ -55,11 +56,14 @@ struct ProfileData {
   std::array<std::uint8_t, kProfileFlagBytes> flags{};
 };
 
-bool serialize_profile(const ProfileData& data,
-                       std::array<std::uint8_t, kProfileSize>& out);
-bool deserialize_profile(std::span<const std::uint8_t> bytes, ProfileData& out);
-bool save_profile(const std::filesystem::path& path, const ProfileData& data);
-bool load_profile(const std::filesystem::path& path, ProfileData& out);
-bool profile_exists(const std::filesystem::path& path);
+[[nodiscard]] std::array<std::uint8_t, kProfileSize> serialize_profile(
+    const ProfileData& data) noexcept;
+[[nodiscard]] std::optional<ProfileData> deserialize_profile(
+    std::span<const std::uint8_t> bytes);
+[[nodiscard]] bool save_profile(const std::filesystem::path& path,
+                                const ProfileData& data);
+[[nodiscard]] std::optional<ProfileData> load_profile(
+    const std::filesystem::path& path);
+[[nodiscard]] bool profile_exists(const std::filesystem::path& path);
 
 }  // namespace cs::formats

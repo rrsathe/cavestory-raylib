@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <memory>
 #include <string>
+#include <string_view>
 
 namespace cs::core {
 class GameStateMachine;
@@ -19,6 +20,8 @@ class StageScene;
 // Verified internal resolution from DirectDraw setup (0x40B450: 0x140 x 0xF0).
 inline constexpr int kInternalWidth = 320;
 inline constexpr int kInternalHeight = 240;
+
+[[nodiscard]] std::string_view raylib_version() noexcept;
 
 struct PresenterConfig {
   int internal_width = kInternalWidth;

@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <fstream>
 
 namespace cs::audio {
 namespace {
@@ -93,17 +94,18 @@ std::span<const std::string_view> organya_music_table() {
   return kMusicTable;
 }
 
-bool parse_org_data(std::span<const std::uint8_t> bytes, OrgSong& out) {
+std::optional<OrgSong> parse_org_data(std::span<const std::uint8_t> bytes) {
   if (bytes.size() < 6 + 0x6C) {
-    return false;
+    return std::nullopt;
   }
+  OrgSong out;
   const std::string_view magic(reinterpret_cast<const char*>(bytes.data()), 6);
   if (magic == "Org-01") {
     out.version = 1;
   } else if (magic == "Org-02") {
     out.version = 2;
   } else {
-    return false;
+    return std::nullopt;
   }
 
   const std::uint8_t* hdr = bytes.data() + 6;
@@ -134,7 +136,7 @@ bool parse_org_data(std::span<const std::uint8_t> bytes, OrgSong& out) {
     }
     const std::size_t needed = count * 8;
     if (pos + needed > bytes.size()) {
-      return false;
+      return std::nullopt;
     }
     auto& notes = out.tracks[t].notes;
     for (std::size_t i = 0; i < count; ++i) {
@@ -154,24 +156,25 @@ bool parse_org_data(std::span<const std::uint8_t> bytes, OrgSong& out) {
       notes[i].pan = bytes[pos++];
     }
   }
-  return true;
+  return out;
 }
 
 bool OrganyaSynth::init(
-    const formats::PeResourceArchive& pe,
+    const std::filesystem::path& audio_dir,
     const std::unordered_map<int, std::vector<std::uint8_t>>& pixtone_sfx) {
   std::lock_guard<std::mutex> lock(mutex_);
-  pe_ = &pe;
+  org_dir_ = audio_dir / "org";
 
-  const auto wave100_entry = pe.find("WAVE", "WAVE100");
-  if (!wave100_entry || wave100_entry->size < wave100_.size()) {
+  const std::filesystem::path wave_path = audio_dir / "wave100.bin";
+  std::ifstream wave_file(wave_path, std::ios::binary);
+  if (!wave_file) {
     return false;
   }
-  const auto raw_wave = pe.read_payload(*wave100_entry);
-  if (raw_wave.size() < wave100_.size()) {
+  wave_file.read(reinterpret_cast<char*>(wave100_.data()),
+                 static_cast<std::streamsize>(wave100_.size()));
+  if (wave_file.gcount() != static_cast<std::streamsize>(wave100_.size())) {
     return false;
   }
-  std::memcpy(wave100_.data(), raw_wave.data(), wave100_.size());
 
   for (int d = 0; d < 6; ++d) {
     const auto it = pixtone_sfx.find(150 + d);
@@ -202,7 +205,7 @@ void OrganyaSynth::reset_voices_locked() {
 }
 
 bool OrganyaSynth::load_song_by_id_locked(int music_id, int start_tick) {
-  if (!initialized_ || pe_ == nullptr) {
+  if (!initialized_ || org_dir_.empty()) {
     return false;
   }
   if (music_id == 0) {
@@ -215,18 +218,28 @@ bool OrganyaSynth::load_song_by_id_locked(int music_id, int start_tick) {
       static_cast<std::size_t>(music_id) >= kMusicTable.size()) {
     return false;
   }
-  const auto entry =
-      pe_->find("ORG", kMusicTable[static_cast<std::size_t>(music_id)]);
-  if (!entry) {
+  const std::filesystem::path org_path =
+      org_dir_ /
+      (std::string(kMusicTable[static_cast<std::size_t>(music_id)]) + ".org");
+  std::ifstream org_file(org_path, std::ios::binary | std::ios::ate);
+  if (!org_file) {
     return false;
   }
-  const auto payload = pe_->read_payload(*entry);
-  OrgSong parsed;
-  if (!parse_org_data(payload, parsed)) {
+  const std::streamsize sz = org_file.tellg();
+  if (sz <= 0) {
+    return false;
+  }
+  std::vector<std::uint8_t> payload(static_cast<std::size_t>(sz));
+  org_file.seekg(0, std::ios::beg);
+  if (!org_file.read(reinterpret_cast<char*>(payload.data()), sz)) {
+    return false;
+  }
+  auto parsed = parse_org_data(payload);
+  if (!parsed) {
     return false;
   }
 
-  song_ = std::move(parsed);
+  song_ = std::move(*parsed);
   current_music_id_ = music_id;
   play_p_ = std::max(0, start_tick);
   master_vol_ = 100;
@@ -364,15 +377,16 @@ void OrganyaSynth::step_org_tick_locked() {
   }
 }
 
-void OrganyaSynth::render_pcm(std::int16_t* interleaved_stereo,
-                              std::size_t frame_count, int sample_rate) {
-  if (interleaved_stereo == nullptr || frame_count == 0 || sample_rate <= 0) {
+void OrganyaSynth::render_pcm(std::span<std::int16_t> interleaved_stereo,
+                              int sample_rate) {
+  const std::size_t frame_count = interleaved_stereo.size() / 2u;
+  if (frame_count == 0 || sample_rate <= 0) {
     return;
   }
 
   std::lock_guard<std::mutex> lock(mutex_);
   if (!initialized_ || !playing_) {
-    std::fill_n(interleaved_stereo, frame_count * 2, std::int16_t{0});
+    std::fill_n(interleaved_stereo.data(), frame_count * 2u, std::int16_t{0});
     return;
   }
 

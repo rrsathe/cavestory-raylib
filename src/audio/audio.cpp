@@ -1,10 +1,11 @@
 #include "audio/audio.hpp"
 
+#include "audio/audio_raii.hpp"
+
 #include <raylib.h>
 
 #include <array>
 #include <cstdint>
-#include <cstring>
 #include <unordered_map>
 
 namespace cs::audio {
@@ -14,9 +15,9 @@ inline constexpr std::size_t kStreamBufferFrames = 2048;
 }
 
 struct AudioEngine::RaylibState {
-  AudioStream stream{};
-  bool stream_loaded = false;
-  std::unordered_map<int, Sound> sounds;
+  ScopedAudioDevice device;
+  ScopedAudioStream stream;
+  std::unordered_map<int, ScopedSound> sounds;
   std::array<std::int16_t, kStreamBufferFrames * 2> mix_buf{};
 };
 
@@ -26,11 +27,12 @@ AudioEngine::~AudioEngine() {
   shutdown();
 }
 
-bool AudioEngine::load_assets(const formats::PeResourceArchive& pe) {
-  if (!load_all_pixtone_from_exe(pe, pixtone_pcm_)) {
+bool AudioEngine::load_assets(const std::filesystem::path& audio_dir) {
+  pixtone_pcm_ = synthesize_all_builtin_pixtone();
+  if (pixtone_pcm_.empty()) {
     return false;
   }
-  if (!organya_.init(pe, pixtone_pcm_)) {
+  if (!organya_.init(audio_dir, pixtone_pcm_)) {
     return false;
   }
   assets_loaded_ = true;
@@ -47,30 +49,27 @@ bool AudioEngine::init_device() {
   }
 
   rl_ = std::make_unique<RaylibState>();
+  rl_->device = ScopedAudioDevice{true};
   SetAudioStreamBufferSizeDefault(static_cast<int>(kStreamBufferFrames));
-  rl_->stream = LoadAudioStream(kOrganyaSampleRate, 16, 2);
-  if (rl_->stream.buffer != nullptr) {
-    rl_->stream_loaded = true;
-    PlayAudioStream(rl_->stream);
+  rl_->stream.reset(LoadAudioStream(kOrganyaSampleRate, 16, 2));
+  if (rl_->stream.valid()) {
+    PlayAudioStream(rl_->stream.get());
   }
 
   for (const auto& [sfx_id, pcm] : pixtone_pcm_) {
     if (pcm.empty()) {
       continue;
     }
+    std::vector<std::uint8_t> pcm_copy = pcm;
     Wave wave{};
-    wave.frameCount = static_cast<unsigned int>(pcm.size());
+    wave.frameCount = static_cast<unsigned int>(pcm_copy.size());
     wave.sampleRate = kPixToneSampleRate;
     wave.sampleSize = 8;
     wave.channels = 1;
-    wave.data = MemAlloc(static_cast<unsigned int>(pcm.size()));
-    if (wave.data != nullptr) {
-      std::memcpy(wave.data, pcm.data(), pcm.size());
-      Sound snd = LoadSoundFromWave(wave);
-      UnloadWave(wave);
-      if (snd.frameCount > 0) {
-        rl_->sounds[sfx_id] = snd;
-      }
+    wave.data = pcm_copy.data();
+    ScopedSound snd{LoadSoundFromWave(wave)};
+    if (snd.valid()) {
+      rl_->sounds.emplace(sfx_id, std::move(snd));
     }
   }
 
@@ -82,33 +81,17 @@ void AudioEngine::shutdown() {
   if (!device_initialized_) {
     return;
   }
-  if (rl_) {
-    for (auto& [id, snd] : rl_->sounds) {
-      (void)id;
-      UnloadSound(snd);
-    }
-    rl_->sounds.clear();
-    if (rl_->stream_loaded) {
-      StopAudioStream(rl_->stream);
-      UnloadAudioStream(rl_->stream);
-      rl_->stream_loaded = false;
-    }
-    rl_.reset();
-  }
-  if (IsAudioDeviceReady()) {
-    CloseAudioDevice();
-  }
+  rl_.reset();
   device_initialized_ = false;
 }
 
 void AudioEngine::update() {
-  if (!device_initialized_ || !rl_ || !rl_->stream_loaded) {
+  if (!device_initialized_ || !rl_ || !rl_->stream.valid()) {
     return;
   }
-  while (IsAudioStreamProcessed(rl_->stream)) {
-    organya_.render_pcm(rl_->mix_buf.data(), kStreamBufferFrames,
-                        kOrganyaSampleRate);
-    UpdateAudioStream(rl_->stream, rl_->mix_buf.data(),
+  while (IsAudioStreamProcessed(rl_->stream.get())) {
+    organya_.render_pcm(rl_->mix_buf, kOrganyaSampleRate);
+    UpdateAudioStream(rl_->stream.get(), rl_->mix_buf.data(),
                       static_cast<int>(kStreamBufferFrames));
   }
 }
@@ -130,13 +113,13 @@ void AudioEngine::play_sfx(int sfx_id, int mode) {
     return;
   }
   const auto it = rl_->sounds.find(sfx_id);
-  if (it == rl_->sounds.end()) {
+  if (it == rl_->sounds.end() || !it->second.valid()) {
     return;
   }
   if (mode == 0) {
-    StopSound(it->second);
+    StopSound(it->second.get());
   } else {
-    PlaySound(it->second);
+    PlaySound(it->second.get());
   }
 }
 

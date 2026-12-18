@@ -29,24 +29,24 @@ std::int32_t read_i32(const std::uint8_t* p) noexcept {
 
 }  // namespace
 
-bool load_pbm(const std::filesystem::path& path, PbmImage& out,
-              bool apply_colorkey, bool require_footer) {
-  out = PbmImage{};
+std::optional<PbmImage> load_pbm(const std::filesystem::path& path,
+                                 bool apply_colorkey, bool require_footer) {
+  PbmImage out;
 
   std::ifstream file(path, std::ios::binary | std::ios::ate);
   if (!file) {
-    return false;
+    return std::nullopt;
   }
 
   const std::streamsize file_size_s = file.tellg();
   if (file_size_s < 54) {
-    return false;
+    return std::nullopt;
   }
   const std::size_t file_size = static_cast<std::size_t>(file_size_s);
   std::vector<std::uint8_t> buf(file_size);
   file.seekg(0, std::ios::beg);
   if (!file.read(reinterpret_cast<char*>(buf.data()), file_size_s)) {
-    return false;
+    return std::nullopt;
   }
 
   if (file_size >= kPixelFooter.size()) {
@@ -56,19 +56,19 @@ bool load_pbm(const std::filesystem::path& path, PbmImage& out,
         std::string_view(tail, kPixelFooter.size()) == kPixelFooter;
   }
   if (require_footer && !out.has_pixel_footer) {
-    return false;
+    return std::nullopt;
   }
 
   // BITMAPFILEHEADER (14 bytes): "BM"
   if (buf[0] != 'B' || buf[1] != 'M') {
-    return false;
+    return std::nullopt;
   }
   const std::uint32_t pixel_offset = read_u32(buf.data() + 10);
 
   // BITMAPINFOHEADER (>= 40 bytes)
   const std::uint32_t dib_size = read_u32(buf.data() + 14);
   if (dib_size < 40 || 14u + dib_size > file_size) {
-    return false;
+    return std::nullopt;
   }
 
   const std::int32_t raw_w = read_i32(buf.data() + 18);
@@ -79,10 +79,10 @@ bool load_pbm(const std::filesystem::path& path, PbmImage& out,
   const std::uint32_t colors_used = read_u32(buf.data() + 46);
 
   if (raw_w <= 0 || raw_h == 0 || planes != 1 || compression != 0) {
-    return false;
+    return std::nullopt;
   }
   if (bpp != 1 && bpp != 4 && bpp != 8 && bpp != 24) {
-    return false;
+    return std::nullopt;
   }
 
   const bool top_down = raw_h < 0;
@@ -98,7 +98,7 @@ bool load_pbm(const std::filesystem::path& path, PbmImage& out,
             : max_colors;
     const std::size_t palette_offset = 14u + dib_size;
     if (palette_offset + palette_count * 4u > file_size) {
-      return false;
+      return std::nullopt;
     }
     for (std::size_t i = 0; i < palette_count; ++i) {
       const std::uint8_t* entry = buf.data() + palette_offset + i * 4u;
@@ -117,7 +117,7 @@ bool load_pbm(const std::filesystem::path& path, PbmImage& out,
   if (pixel_offset > usable_size ||
       row_stride * static_cast<std::size_t>(height) >
           usable_size - pixel_offset) {
-    return false;
+    return std::nullopt;
   }
 
   out.width = width;
@@ -169,7 +169,7 @@ bool load_pbm(const std::filesystem::path& path, PbmImage& out,
     }
   }
 
-  return true;
+  return out;
 }
 
 }  // namespace cs::formats

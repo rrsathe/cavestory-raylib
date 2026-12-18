@@ -55,25 +55,21 @@ bool World::transfer_stage(int stage_id, int event_id, int tile_x, int tile_y) {
   const auto& st = stage_table_[static_cast<std::size_t>(stage_id)];
   const std::filesystem::path stage_dir = data_dir_ / "Stage";
 
-  formats::PxmMap next_map;
-  formats::PxaAttributes next_pxa;
-  formats::PxeFile next_pxe;
-  formats::TscScript next_tsc;
+  auto next_map = formats::load_pxm(stage_dir / (st.map + ".pxm"));
+  auto next_pxa = formats::load_pxa(stage_dir / (st.parts + ".pxa"));
+  auto next_pxe = formats::load_pxe(stage_dir / (st.map + ".pxe"));
+  auto next_tsc = formats::load_stage_tsc(
+      data_dir_, std::filesystem::path("Stage") / (st.map + ".tsc"));
 
-  if (!formats::load_pxm(stage_dir / (st.map + ".pxm"), next_map) ||
-      !formats::load_pxa(stage_dir / (st.parts + ".pxa"), next_pxa) ||
-      !formats::load_pxe(stage_dir / (st.map + ".pxe"), next_pxe) ||
-      !formats::load_stage_tsc(
-          data_dir_, std::filesystem::path("Stage") / (st.map + ".tsc"),
-          next_tsc)) {
+  if (!next_map || !next_pxa || !next_pxe || !next_tsc) {
     return false;
   }
 
   stage_id_ = stage_id;
   current_stage_ = st;
-  map_ = std::move(next_map);
-  pxa_ = std::move(next_pxa);
-  tsc_ = std::move(next_tsc);
+  map_ = std::move(*next_map);
+  pxa_ = std::move(*next_pxa);
+  tsc_ = std::move(*next_tsc);
   ++stage_generation_;
   overlay_ = OverlayState{};
   overlay_vm_.reset();
@@ -83,7 +79,7 @@ bool World::transfer_stage(int stage_id, int event_id, int tile_x, int tile_y) {
   player_.ym = 0;
   player_.reset_flags();
 
-  npcs_.load_from_pxe(next_pxe, npc_table_, flags_);
+  npcs_.load_from_pxe(*next_pxe, npc_table_, flags_);
 
   focus_mode_ = 0;
   frame_wait_ = 16;
@@ -243,11 +239,11 @@ bool World::open_camp() {
   if (overlay_.mode != OverlayMode::None) {
     return false;
   }
-  formats::TscScript script;
-  if (!formats::load_tsc_file(data_dir_ / "ArmsItem.tsc", script)) {
+  auto script = formats::load_tsc_file(data_dir_ / "ArmsItem.tsc");
+  if (!script) {
     return false;
   }
-  overlay_tsc_ = std::move(script);
+  overlay_tsc_ = std::move(*script);
   overlay_vm_.reset();
   overlay_ = OverlayState{};
   overlay_.mode = OverlayMode::Camp;
@@ -290,11 +286,11 @@ bool World::open_stage_select() {
   if (overlay_.mode != OverlayMode::None) {
     return false;
   }
-  formats::TscScript script;
-  if (!formats::load_tsc_file(data_dir_ / "StageSelect.tsc", script)) {
+  auto script = formats::load_tsc_file(data_dir_ / "StageSelect.tsc");
+  if (!script) {
     return false;
   }
-  overlay_tsc_ = std::move(script);
+  overlay_tsc_ = std::move(*script);
   overlay_vm_.reset();
   overlay_ = OverlayState{};
   overlay_.mode = OverlayMode::StageSelect;
@@ -602,11 +598,11 @@ bool World::save_profile_to(const std::filesystem::path& path) const {
 }
 
 bool World::load_profile_from(const std::filesystem::path& path) {
-  formats::ProfileData p;
-  if (!formats::load_profile(path, p)) {
+  auto p = formats::load_profile(path);
+  if (!p) {
     return false;
   }
-  return import_profile(p);
+  return import_profile(*p);
 }
 
 bool World::save_profile_default() const {

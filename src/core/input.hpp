@@ -59,9 +59,6 @@ struct InputState {
   /// Computes rising-edge triggers matching GetTrg (0x4122E0).
   void update_triggers() noexcept;
   void clear_triggers() noexcept;
-
-  /// Polls raylib keyboard (and optional gamepad 0) into `held`.
-  void poll_raylib(const ActionBindings& bindings, bool joystick_enabled);
 };
 
 }  // namespace cs::core

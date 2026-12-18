@@ -1,10 +1,10 @@
 #pragma once
 
-#include "formats/pe_resources.hpp"
-
 #include <array>
 #include <cstdint>
 #include <filesystem>
+#include <optional>
+#include <string>
 #include <vector>
 
 namespace cs::formats {
@@ -79,11 +79,15 @@ struct StageTableEntry {
   std::string name;
 };
 
-bool load_pxm(const std::filesystem::path& path, PxmMap& out);
-bool load_pxa(const std::filesystem::path& path, PxaAttributes& out);
-bool load_pxe(const std::filesystem::path& path, PxeFile& out);
-bool load_npc_table(const std::filesystem::path& path, NpcTable& out);
-bool load_stage_table_from_exe(const PeResourceArchive& pe,
-                               std::vector<StageTableEntry>& out);
+[[nodiscard]] std::optional<PxmMap> load_pxm(const std::filesystem::path& path);
+[[nodiscard]] std::optional<PxaAttributes> load_pxa(
+    const std::filesystem::path& path);
+[[nodiscard]] std::optional<PxeFile> load_pxe(
+    const std::filesystem::path& path);
+[[nodiscard]] std::optional<NpcTable> load_npc_table(
+    const std::filesystem::path& path);
+
+/// Returns the 95-entry stage table (gTMT) compiled from native C++20 data.
+[[nodiscard]] std::vector<StageTableEntry> builtin_stage_table();
 
 }  // namespace cs::formats

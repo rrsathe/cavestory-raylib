@@ -52,7 +52,7 @@ int ConfigData::color_depth_bits() const noexcept {
   }
 }
 
-ConfigData default_config_data() {
+ConfigData default_config_data() noexcept {
   ConfigData cfg;
   cfg.proof.clear();
   cfg.font_name.clear();
@@ -65,28 +65,25 @@ ConfigData default_config_data() {
   return cfg;
 }
 
-bool load_config_data(const std::filesystem::path& config_path,
-                      ConfigData& out) {
-  out = ConfigData{};
-  out.use_joystick = false;
-  out.joystick_button.fill(0);
-
+std::optional<ConfigData> load_config_data(
+    const std::filesystem::path& config_path) {
   std::ifstream file(config_path, std::ios::binary);
   if (!file) {
-    return false;
+    return std::nullopt;
   }
 
   std::array<std::uint8_t, kConfigFileSize> raw{};
   if (!file.read(reinterpret_cast<char*>(raw.data()),
                  static_cast<std::streamsize>(raw.size()))) {
-    return false;
+    return std::nullopt;
   }
 
   const std::string proof = read_cstr(raw.data(), kProofSize);
   if (proof != kConfigProof) {
-    return false;
+    return std::nullopt;
   }
 
+  ConfigData out;
   out.proof = proof;
   out.font_name = read_cstr(raw.data() + kProofSize, kFontNameSize);
   out.move_button_mode =
@@ -101,7 +98,7 @@ bool load_config_data(const std::filesystem::path& config_path,
     out.joystick_button[i] = read_le_i32(raw.data() + 0x74 + i * 4);
   }
 
-  return true;
+  return out;
 }
 
 }  // namespace cs::core

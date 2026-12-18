@@ -2,8 +2,8 @@
 
 #include "audio/organya.hpp"
 #include "audio/pixtone.hpp"
-#include "formats/pe_resources.hpp"
 
+#include <filesystem>
 #include <memory>
 #include <unordered_map>
 #include <vector>
@@ -19,7 +19,7 @@ class AudioEngine {
   AudioEngine& operator=(const AudioEngine&) = delete;
 
   /// Pure-CPU asset load & PixTone/WAVE100 synthesis (safe in headless smoke).
-  bool load_assets(const formats::PeResourceArchive& pe);
+  bool load_assets(const std::filesystem::path& audio_dir);
 
   /// Initializes raylib AudioDevice, AudioStream (44.1kHz stereo), and Sound buffers.
   bool init_device();

@@ -17,17 +17,17 @@ int main(int argc, char* argv[]) {
       options.start_in_action = true;
     } else if (arg == "--data-dir" && i + 1 < argc) {
       options.data_dir = argv[++i];
+    } else if (arg == "--audio-dir" && i + 1 < argc) {
+      options.audio_dir = argv[++i];
     } else if (arg == "--config" && i + 1 < argc) {
       options.config_path = argv[++i];
-    } else if (arg == "--exe" && i + 1 < argc) {
-      options.exe_path = argv[++i];
     } else if (arg == "--save-dir" && i + 1 < argc) {
       options.save_dir = argv[++i];
     } else if (arg == "--stage" && i + 1 < argc) {
       options.stage_id = std::atoi(argv[++i]);
     } else if (arg == "--help" || arg == "-h") {
-      std::cout << "Usage: cavestory-raylib [--data-dir <path>] [--config "
-                   "<path>] [--exe <path>] "
+      std::cout << "Usage: cavestory-raylib [--data-dir <path>] [--audio-dir "
+                   "<path>] [--config <path>] "
                    "[--save-dir <path>] [--stage <id>] [--start-action] "
                    "[--windowed] [--headless-smoke]\n";
       return 0;

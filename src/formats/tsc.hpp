@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -36,7 +37,7 @@ struct TscScript {
 };
 
 /// Decrypts raw TSC bytes in-place using EncryptionBinaryData2 (0x4215C0).
-void decrypt_tsc_inplace(std::vector<std::uint8_t>& buf) noexcept;
+void decrypt_tsc_inplace(std::span<std::uint8_t> buf) noexcept;
 
 /// Looks up one of the 90 verified TSC opcodes from TextScriptProc (0x422510).
 [[nodiscard]] std::optional<TscOpcodeInfo> find_tsc_opcode(
@@ -46,11 +47,12 @@ void decrypt_tsc_inplace(std::vector<std::uint8_t>& buf) noexcept;
 [[nodiscard]] int parse_tsc_number(std::string_view four_chars) noexcept;
 
 /// Loads and decrypts a single .tsc file (e.g. ArmsItem.tsc, Credit.tsc).
-bool load_tsc_file(const std::filesystem::path& path, TscScript& out);
+[[nodiscard]] std::optional<TscScript> load_tsc_file(
+    const std::filesystem::path& path);
 
 /// Loads and decrypts Head.tsc + stage .tsc, concatenated as in LoadTextScript2 (0x421750).
-bool load_stage_tsc(const std::filesystem::path& data_dir,
-                    const std::filesystem::path& stage_tsc_relpath,
-                    TscScript& out);
+[[nodiscard]] std::optional<TscScript> load_stage_tsc(
+    const std::filesystem::path& data_dir,
+    const std::filesystem::path& stage_tsc_relpath);
 
 }  // namespace cs::formats

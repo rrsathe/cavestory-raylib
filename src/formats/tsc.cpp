@@ -124,7 +124,7 @@ const TscEvent* TscScript::find_event(int id) const noexcept {
   return nullptr;
 }
 
-void decrypt_tsc_inplace(std::vector<std::uint8_t>& buf) noexcept {
+void decrypt_tsc_inplace(std::span<std::uint8_t> buf) noexcept {
   if (buf.empty()) {
     return;
   }
@@ -157,30 +157,30 @@ int parse_tsc_number(std::string_view four_chars) noexcept {
          (static_cast<int>(four_chars[3]) - '0');
 }
 
-bool load_tsc_file(const std::filesystem::path& path, TscScript& out) {
-  out = TscScript{};
+std::optional<TscScript> load_tsc_file(const std::filesystem::path& path) {
+  TscScript out;
   if (!read_and_decrypt(path, out.text)) {
-    return false;
+    return std::nullopt;
   }
   parse_tsc_events(out);
-  return true;
+  return out;
 }
 
-bool load_stage_tsc(const std::filesystem::path& data_dir,
-                    const std::filesystem::path& stage_tsc_relpath,
-                    TscScript& out) {
-  out = TscScript{};
+std::optional<TscScript> load_stage_tsc(
+    const std::filesystem::path& data_dir,
+    const std::filesystem::path& stage_tsc_relpath) {
+  TscScript out;
   std::string head_text;
   std::string stage_text;
   if (!read_and_decrypt(data_dir / "Head.tsc", head_text)) {
-    return false;
+    return std::nullopt;
   }
   if (!read_and_decrypt(data_dir / stage_tsc_relpath, stage_text)) {
-    return false;
+    return std::nullopt;
   }
   out.text = head_text + stage_text;
   parse_tsc_events(out);
-  return true;
+  return out;
 }
 
 }  // namespace cs::formats
