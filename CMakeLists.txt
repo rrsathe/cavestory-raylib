@@ -92,6 +92,15 @@ add_custom_command(TARGET cavestory-raylib POST_BUILD
     COMMENT "Staging assets/ next to cavestory-raylib executable"
 )
 
+if(CMAKE_EXPORT_COMPILE_COMMANDS)
+    add_custom_command(TARGET cavestory-raylib POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            "${CMAKE_BINARY_DIR}/compile_commands.json"
+            "${CMAKE_SOURCE_DIR}/compile_commands.json"
+        COMMENT "Syncing compile_commands.json to repository root"
+    )
+endif()
+
 include(GNUInstallDirs)
 install(TARGETS cavestory-raylib
     RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}"
