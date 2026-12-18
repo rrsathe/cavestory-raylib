@@ -1,0 +1,22 @@
+{
+  "lsp": {
+    "clangd": {
+      "binary": {
+        "arguments": [
+          "--background-index",
+          "--clang-tidy",
+          "--completion-style=detailed",
+          "--header-insertion=iwyu",
+          "--pch-storage=memory",
+          "--function-arg-placeholders=0",
+          "--all-scopes-completion",
+          "--ranking-model=decision_forest",
+          "--pretty",
+          "--log=error",
+          "--enable-config",
+          "--compile-commands-dir=build/debug"
+        ]
+      }
+    }
+  }
+}
