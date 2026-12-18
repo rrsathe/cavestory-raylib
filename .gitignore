@@ -67,3 +67,10 @@ vcpkg_installed/
 Testing/
 .cache/
 saves/
+
+# IDE / editor state
+.zed/
+.vscode/
+.idea/
+.vs/
+*.user

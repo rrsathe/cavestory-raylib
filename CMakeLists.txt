@@ -16,6 +16,7 @@ include(FetchContent)
 FetchContent_Declare(
     raylib
     URL https://github.com/raysan5/raylib/archive/refs/tags/5.5.tar.gz
+    URL_HASH SHA256=aea98ecf5bc5c5e0b789a76de0083a21a70457050ea4cc2aec7566935f5e258e
     DOWNLOAD_EXTRACT_TIMESTAMP TRUE
 )
 FetchContent_MakeAvailable(raylib)
@@ -28,7 +29,7 @@ endif()
 
 add_library(cavestory_warnings INTERFACE)
 if(MSVC)
-    target_compile_options(cavestory_warnings INTERFACE /W4 /permissive-)
+    target_compile_options(cavestory_warnings INTERFACE /W4 /permissive- /utf-8)
 else()
     target_compile_options(cavestory_warnings INTERFACE
         -Wall
@@ -94,15 +95,12 @@ add_custom_command(TARGET cavestory-raylib POST_BUILD
 
 if(CMAKE_EXPORT_COMPILE_COMMANDS)
     add_custom_command(TARGET cavestory-raylib POST_BUILD
-        COMMAND ${CMAKE_COMMAND} -E copy_if_different
-            "${CMAKE_BINARY_DIR}/compile_commands.json"
-            "${CMAKE_SOURCE_DIR}/compile_commands.json"
         COMMAND ${CMAKE_COMMAND} -E make_directory
             "${CMAKE_SOURCE_DIR}/build"
         COMMAND ${CMAKE_COMMAND} -E copy_if_different
             "${CMAKE_BINARY_DIR}/compile_commands.json"
             "${CMAKE_SOURCE_DIR}/build/compile_commands.json"
-        COMMENT "Syncing compile_commands.json to repository root and build/"
+        COMMENT "Syncing compile_commands.json to build/"
     )
 endif()
 

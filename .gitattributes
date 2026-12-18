@@ -1,0 +1,11 @@
+* text=auto eol=lf
+
+*.pbm binary
+*.pxm binary
+*.pxa binary
+*.pxe binary
+*.tsc binary
+*.tbl binary
+*.org binary
+*.bin binary
+*.dat binary
